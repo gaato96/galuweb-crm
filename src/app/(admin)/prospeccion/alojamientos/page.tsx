@@ -24,7 +24,7 @@ import { prospectosStore, mensajeError } from "@/lib/store";
 import type { Prospecto } from "@/lib/types";
 import { proximaAccion, diasDesde } from "@/lib/prospeccion";
 import {
-    generarMensajeAloj, prioridadAloj, enBooking, provinciaDe, PASO_ALOJ_LABELS, type PasoMensajeAloj,
+    generarMensajeAloj, prioridadAloj, enBooking, tipoAloj, telefonoFijo, provinciaDe, PASO_ALOJ_LABELS, type PasoMensajeAloj,
 } from "@/lib/alojamientos-mensajes";
 import { linkWhatsapp, type AppWhatsapp } from "@/lib/odontologia-mensajes";
 import { nombreCorto } from "@/lib/turnos";
@@ -293,7 +293,7 @@ export default function AlojamientosPage() {
                 <section className="space-y-3">
                     <p className="text-[11px] text-muted-foreground leading-relaxed">
                         {restantesHoy > 0
-                            ? `Te quedan ${restantesHoy} de los ${cuota.porDia} de hoy. Primero los que están en Booking, sin web y con celular.`
+                            ? `Te quedan ${restantesHoy} de los ${cuota.porDia} de hoy. Primero cabañas y posadas con celular, después hostels y hoteles, y los de teléfono fijo al final.`
                             : `Ya hiciste los ${cuota.porDia} de hoy. Los que siguen son para mañana.`}
                     </p>
                     {provincias.length > 1 && (
@@ -444,7 +444,7 @@ function TarjetaContesto({
     const [nombre, setNombre] = useState(p.contacto_nombre);
     useEffect(() => setNombre(p.contacto_nombre), [p.id, p.contacto_nombre]);
     const borrador: Prospecto = { ...p, contacto_nombre: nombre };
-    const pasos: PasoMensajeAloj[] = ["pedir_datos", "precio", "no_interesa"];
+    const pasos: PasoMensajeAloj[] = ["recepcion", "pedir_datos", "precio", "no_interesa"];
     return (
         <Tarjeta p={p} extra={<span />}>
             <p className="text-[11px] text-muted-foreground">
@@ -485,6 +485,8 @@ function TarjetaAloj({ p, onEnviar, onDescartar }: { p: Prospecto; onEnviar: (te
                 {p.rubro && <Chip>{p.rubro}</Chip>}
                 {enBooking(p) && <Chip tono="alerta">En Booking</Chip>}
                 {prioridadA && <Chip tono="ok">Prioridad A</Chip>}
+                {tipoAloj(p) === "hotel" && <Chip tono="alerta">Hotel: contesta la recepción</Chip>}
+                {telefonoFijo(p) !== "no" && <Chip tono="alerta">{telefonoFijo(p) === "si" ? "Teléfono fijo" : "Puede ser fijo"}</Chip>}
                 {p.reviews_count != null && <Chip>{p.reviews_count} reseñas{p.rating ? ` · ${p.rating}` : ""}</Chip>}
             </div>
             <div className="flex flex-wrap gap-3 text-[11px]">

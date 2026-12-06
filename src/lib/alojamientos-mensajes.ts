@@ -28,12 +28,13 @@ export const DEMO_ALOJAMIENTO = "";
 /** Lo que se dice si preguntan el precio. A confirmar por Gastón. */
 export const PRECIO_PAGINA = "$290.000";
 
-export type PasoMensajeAloj = "primer_contacto" | "fu1" | "fu2" | "pedir_datos" | "precio" | "no_interesa";
+export type PasoMensajeAloj = "primer_contacto" | "fu1" | "fu2" | "recepcion" | "pedir_datos" | "precio" | "no_interesa";
 
 export const PASO_ALOJ_LABELS: Record<PasoMensajeAloj, string> = {
     primer_contacto: "Primer mensaje",
     fu1: "Día 3",
     fu2: "Día 8 (cierre)",
+    recepcion: "Contestó la recepción",
     pedir_datos: "Pedirle fotos y precios",
     precio: "Preguntó el precio",
     no_interesa: "No le interesa",
@@ -72,15 +73,59 @@ export function provinciaDe(p: Prospecto): string {
     return m ? m[1] : "";
 }
 
-/** Primero los de prioridad A, después los que tienen más reseñas. */
+export type TipoAloj = "chico" | "hostel" | "hotel";
+
+/**
+ * Quién contesta el WhatsApp, más o menos (decisión del 2026-12-06). En una
+ * cabaña, una posada o una casa contesta el dueño o alguien de la familia; en
+ * un hotel, la recepción, que no decide. El tipo sale primero del nombre:
+ * Google le pone "Hotel" a casi todo (303 de 1.094), así que su categoría solo
+ * cuenta cuando no hay duda (con estrellas o "complejo hotelero").
+ */
+export function tipoAloj(p: Prospecto): TipoAloj {
+    const n = p.negocio || "";
+    if (/caba[ñn]a|casa|chalet|bungal|dpto|departamento|loft|quinta|posada|hoster[ií]a|residencial|hospedaje|refugio|finca|estancia|b&b|bed/i.test(n)) return "chico";
+    if (/hostel|hostal|albergue/i.test(n)) return "hostel";
+    if (/hotel|apart|resort|suites?|spa/i.test(n)) return "hotel";
+    const r = p.rubro || "";
+    if (/estrellas|complejo hotelero|resort/i.test(r)) return "hotel";
+    if (/hostal|albergue/i.test(r)) return "hostel";
+    return "chico";
+}
+
+/**
+ * El teléfono que dejó la importación en las notas: "tel celular", "tel
+ * fijo" y, cuando no estaba segura, con signo de pregunta. A un fijo el
+ * WhatsApp solo le llega si lo registraron en WhatsApp Business.
+ */
+export function telefonoFijo(p: Prospecto): "si" | "quizas" | "no" {
+    const m = (p.notas || "").match(/tel (celular|fijo)(\?)?/i);
+    if (!m || m[1].toLowerCase() === "celular") return "no";
+    return m[2] ? "quizas" : "si";
+}
+
+/**
+ * El orden de la cola (decisión del 2026-12-06):
+ *   1. cabañas, posadas y casas con celular: contesta el dueño;
+ *   2. hostels;
+ *   3. hoteles y apart: contesta la recepción, hay que pedir por el dueño;
+ *   4. los de teléfono fijo, al final.
+ * Dentro de cada grupo, prioridad A, Booking y reseñas.
+ */
 export function prioridadAloj(p: Prospecto): number {
     const notas = p.notas || "";
-    let puntos = /prioridad a\b/i.test(notas) ? 100 : /prioridad b\b/i.test(notas) ? 50 : 0;
+    let puntos = /prioridad a/i.test(notas) ? 100 : /prioridad b/i.test(notas) ? 50 : 0;
     if (enBooking(p)) puntos += 20;
     if (p.telefono_wa) puntos += 10;
     const r = p.reviews_count ?? 0;
     puntos += r >= 300 ? 20 : r >= 100 ? 15 : r >= 50 ? 10 : r >= 10 ? 5 : 0;
-    if (NO_ES_CLIENTE.test(p.negocio)) puntos -= 200;
+    const tipo = tipoAloj(p);
+    if (tipo === "hostel") puntos -= 15;
+    if (tipo === "hotel") puntos -= 60;
+    const fijo = telefonoFijo(p);
+    if (fijo === "si") puntos -= 200;
+    if (fijo === "quizas") puntos -= 150;
+    if (NO_ES_CLIENTE.test(p.negocio)) puntos -= 400;
     return puntos;
 }
 
@@ -126,6 +171,13 @@ export function generarMensajeAloj(paso: PasoMensajeAloj, p: Prospecto): string 
     // Cuando contesta alguien se pasa al vos y se usa su nombre, si Gastón lo cargó.
     const nombre = (p.contacto_nombre || "").trim().split(/\s+/)[0];
     const conNombre = nombre ? `, ${nombre}` : "";
+
+    if (paso === "recepcion") {
+        const para = bookingConfirmado(p)
+            ? "para que lo que hoy les llega por Booking les entre directo, sin comisión"
+            : "con sus precios y la seña, para que les escriban directo";
+        return `Gracias${conNombre}! ¿Me podrás pasar el contacto del dueño o de quien se encarga de las reservas? Es para mostrarle una página de reservas propia, ${para}. Si preferís, pasale este mensaje y que me escriba cuando pueda.`;
+    }
 
     if (paso === "pedir_datos") {
         return `Buenísimo${conNombre}! Pasame unas fotos, las cabañas o habitaciones con lo que incluye cada una y los precios de temporada, y en un par de días te mando cómo quedaría la tuya.`;
