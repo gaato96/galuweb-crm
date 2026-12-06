@@ -66,6 +66,17 @@ export function canalVivo(p: Prospecto): CanalVivo {
     return p.instagram_url ? "instagram" : "whatsapp";
 }
 
+/**
+ * Si el local vende por PedidosYa. Sale de la ficha de Google ("Pedir en línea")
+ * y lo deja escrito la importación del 2026-12-06 en las notas
+ * ("Prioridad A · PedidosYa · …"). Decide cuál de los dos primeros mensajes va:
+ * al que está en PedidosYa se le habla de la comisión; al que toma todo por
+ * WhatsApp, del ida y vuelta.
+ */
+export function enPedidosYa(p: Prospecto): boolean {
+    return /pedidos\s?ya/i.test(p.notas || "");
+}
+
 /** Lo que dijo el escaneo de Google, o null si todavía no se escaneó. */
 export function vivoDe(p: Prospecto): EscaneoVivo | null {
     const e = p.escaneo as { vivo?: EscaneoVivo } | null;
@@ -88,6 +99,9 @@ export function prioridadVivo(p: Prospecto): number {
     const r = p.reviews_count ?? 0;
     puntos += r >= 300 ? 20 : r >= 100 ? 15 : r >= 30 ? 10 : r >= 10 ? 5 : 0;
     if (p.telefono_wa) puntos += 10;
+    // La importación del 2026-12-06 marcó "Prioridad A": celular, sin menú
+    // online ni web propia, y 30 reseñas o más.
+    if (/prioridad a\b/i.test(p.notas || "")) puntos += 15;
     return puntos;
 }
 
@@ -96,50 +110,59 @@ export function prioridadVivo(p: Prospecto): number {
  * Se habla en plural ("les escribo") porque el número de un local lo lee
  * cualquiera; cuando contesta alguien, se pasa al vos.
  */
-export function generarMensajeVivoMenu(paso: PasoMensajeVivoMenu, p: Prospecto, canal: CanalVivo = canalVivo(p)): string {
+// El canal ya no cambia el texto (desde el 2026-12-06 es el mismo por WhatsApp e Instagram); queda en la firma para no tocar a quien lo llama.
+export function generarMensajeVivoMenu(paso: PasoMensajeVivoMenu, p: Prospecto, _canal: CanalVivo = canalVivo(p)): string {
     const suCarta = p.revision_url.trim();
     const link = suCarta || DEMO_VIVOMENU;
 
+    // Reescritos el 2026-12-06 con los borradores de Gastón. Dos aperturas según
+    // el local: el que está en PedidosYa (la comisión) y el que toma todo por
+    // WhatsApp (el ida y vuelta). Nunca "armo cartas online" ni "todo automático":
+    // el cliente igual toca "enviar" en su WhatsApp, y si el dueño lo prueba y ve
+    // que no es automático, desconfía de lo demás.
     if (paso === "primer_contacto") {
-        if (canal === "instagram") {
-            return suCarta
-                ? `Hola, cómo están? Me llamo ${VIVOMENU_REMITENTE}, soy de ${VIVOMENU_CIUDAD}. Les armé la carta en un link para que los clientes les pidan desde ahí y el pedido les llegue al WhatsApp ya escrito. ¿Se las paso para que la vean?`
-                : `Hola, cómo están? Me llamo ${VIVOMENU_REMITENTE}, soy de ${VIVOMENU_CIUDAD}. Hice un sistema para que los clientes les pidan desde un link y el pedido les llegue al WhatsApp ya escrito. Si quieren les paso uno de muestra, y si les sirve les armo el de ustedes gratis.`;
-        }
+        const saludo = `Hola! Cómo están? Me llamo ${VIVOMENU_REMITENTE}, soy de acá de ${VIVOMENU_CIUDAD}.`;
         if (suCarta) {
             return [
-                `Hola, cómo están? Me llamo ${VIVOMENU_REMITENTE}, soy de acá de ${VIVOMENU_CIUDAD}.`,
+                saludo,
                 "",
-                `Les armé la carta en un link para que los clientes les pidan desde ahí: ven los productos con fotos, arman el pedido y les llega a este WhatsApp ya escrito, con la dirección y cómo paga.`,
-                "",
-                `Mírenla como si fueran un cliente: ${link}`,
+                `Les armé su menú online para que los clientes les pidan desde ahí y el pedido les llegue al WhatsApp ya armado, con la dirección y el total. Mírenlo como si fueran un cliente: ${link}`,
                 "",
                 "Si les sirve, se los dejo andando gratis.",
             ].join("\n");
         }
+        if (enPedidosYa(p)) {
+            return [
+                `${saludo} Vi que están en PedidosYa y quería preguntarles, ¿cuánto les queda de cada pedido después de la comisión?`,
+                "",
+                `Estoy armando menús online para negocios de acá, para que el cliente que ya los conoce les pida directo por WhatsApp, con el pedido ya armado y sin la comisión de PedidosYa. Les muestro cómo queda: ${link}`,
+                "",
+                "Si me pasan una foto de su menú, les armo uno de ustedes gratis así ven cómo se vería y cómo funciona.",
+            ].join("\n");
+        }
         return [
-            `Hola, cómo están? Me llamo ${VIVOMENU_REMITENTE}, soy de acá de ${VIVOMENU_CIUDAD}.`,
+            `${saludo} Estoy armando menús online para negocios de acá, donde el cliente elige lo que quiere y a ustedes les llega el pedido armado al WhatsApp, con la dirección y el total, sin tanto ida y vuelta. Les muestro cómo queda: ${link}`,
             "",
-            "Les escribo porque hice un sistema para locales de comida: el cliente entra a un link, ve la carta con fotos, arma su pedido y les llega a este WhatsApp ya escrito, con la dirección y cómo paga.",
-            "",
-            `Les dejo uno de muestra para que lo vean: ${link}`,
-            "",
-            "Si les interesa, les armo el de ustedes gratis con su carta.",
+            "Si me pasan una foto de su menú, les armo uno de ustedes gratis así ven cómo se vería y cómo funciona.",
         ].join("\n");
     }
 
+    // Cuando contesta alguien se usa su nombre, si Gastón lo cargó.
+    const nombre = (p.contacto_nombre || "").trim().split(/\s+/)[0];
+    const conNombre = nombre ? `, ${nombre}` : "";
+
     if (paso === "rama_empleado") {
-        return "Gracias! Si le podés pasar el mensaje al dueño, te agradezco. A vos también te sirve: los pedidos llegan armados y no hay que preguntar todo de a uno.";
+        return `Gracias${conNombre}! Si le podés pasar el mensaje al dueño, te agradezco. A vos también te sirve: los pedidos llegan armados y no hay que preguntar todo de a uno.`;
     }
 
     if (paso === "rama_dueno") {
-        return "Buenísimo! Te hago una pregunta: los pedidos te entran más por WhatsApp o por PedidosYa?";
+        return `Buenísimo${conNombre}! Te hago una pregunta: los pedidos te entran más por WhatsApp o por PedidosYa?`;
     }
 
     if (paso === "fu1") {
         return suCarta
-            ? `Hola de nuevo! No sé si pudieron ver la carta que les armé: ${link}. Si algún precio está viejo me dicen y lo cambio.`
-            : "Hola de nuevo! No sé si pudieron ver el link que les mandé. Si me pasan una foto de la carta les armo la de ustedes y se las mando para que la vean, sin compromiso.";
+            ? `Hola de nuevo! No sé si pudieron ver el menú que les armé: ${link}. Si algún precio está viejo me dicen y lo cambio.`
+            : "Hola de nuevo! No sé si pudieron ver el link que les mandé. Si me pasan una foto de su menú les armo el de ustedes y se los mando para que lo vean, sin compromiso.";
     }
 
     if (paso === "fu2") {
@@ -151,11 +174,11 @@ export function generarMensajeVivoMenu(paso: PasoMensajeVivoMenu, p: Prospecto, 
     }
 
     if (paso === "interes_tibio") {
-        return "Dale! Pasame una foto de la carta, con los precios, y te la armo. En un rato te mando el link para que la veas.";
+        return `Dale${conNombre}! Pasame una foto del menú, con los precios, y te lo armo. En un rato te mando el link para que lo veas.`;
     }
 
     if (paso === "no_interesa") {
-        return "Dale, gracias igual por responder. Éxitos con el local!";
+        return `Dale${conNombre}, gracias igual por responder. Éxitos con el local!`;
     }
 
     // compromiso_visita

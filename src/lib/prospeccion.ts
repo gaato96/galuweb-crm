@@ -1177,6 +1177,9 @@ const CADENCIA_FOLLOWUP: Record<Sistema, { fu1: number; fu2: number; fu3?: numbe
     // día 3 con un recurso y el día 8 el cierre; después se cierra hasta febrero.
     // fu2 cuenta desde el fu1: 3 + 5 = día 8.
     odontologia: { fu1: 3, fu2: 5 },
+    // Alojamientos (2026-12-06): el primero, el día 3 con una página de ejemplo,
+    // y a los cuatro días sin respuesta se cierra. fu2 casi no se usa.
+    alojamientos: { fu1: 3, fu2: 5 },
 };
 
 export function proximaAccion(p: Prospecto, hoy: Date = new Date()): AccionSeguimiento {

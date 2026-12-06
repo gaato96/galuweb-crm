@@ -841,7 +841,7 @@ export type CanalProspecto = "instagram" | "whatsapp";
 export type QuienLeyo = "dueno" | "secretaria" | "no_se";
 
 /** A qué sistema de prospección pertenece: cambia el guion de mensajes y el ritmo de envío. */
-export type Sistema = "galu" | "vivomenu" | "agencias" | "odontologia";
+export type Sistema = "galu" | "vivomenu" | "agencias" | "odontologia" | "alojamientos";
 
 export const SISTEMA_LABELS: Record<Sistema, string> = {
     galu: "Galu — Agencia web (archivado)",
@@ -851,6 +851,9 @@ export const SISTEMA_LABELS: Record<Sistema, string> = {
     // sus listados (es TEXT en la base), pero desde el 2026-11-09 es el sistema de
     // Sarvo para cualquier negocio con turnos. Ver turnos.ts.
     odontologia: "Sarvo — Negocios con turnos",
+    // Desde el 2026-12-06: la página de reserva directa para cabañas, posadas y
+    // hostels del NOA. Ver alojamientos-mensajes.ts.
+    alojamientos: "Alojamientos — Página de reservas",
 };
 
 /**
@@ -874,7 +877,7 @@ export function sistemaArchivado(s: Sistema): boolean {
 }
 
 /** Los que admiten carga nueva, en el orden en que se trabajan. */
-export const SISTEMAS_ACTIVOS: Sistema[] = ["agencias", "odontologia", "vivomenu"];
+export const SISTEMAS_ACTIVOS: Sistema[] = ["alojamientos", "vivomenu", "odontologia", "agencias"];
 
 /**
  * Una línea de contexto por sistema, para la pantalla. Lo que cambia entre
@@ -887,6 +890,8 @@ export const SISTEMA_PITCH: Record<Sistema, string> = {
         "Agencia de marketing del exterior. Lista A: vende redes y pauta pero NO desarrollo web, y se le ofrece capacidad. Lista B: sí lo vende, pero lo terceriza con un freelance distinto cada vez, y se le ofrece continuidad y precio. Nunca análisis, en ninguna de las dos.",
     odontologia:
         "Negocio con turnos de Tucumán. Primero el profesional que contesta su propio WhatsApp (sin recepcionista): estética, nutrición, kinesiología, odontología sin secretaria. Se le manda su página de turnos armada o la demo de su rubro, nunca una explicación. Al centro con recepción se entra por el dueño. Pilates y gimnasios no: Sarvo no maneja clases con cupo.",
+    alojamientos:
+        "Cabaña, posada u hostel del NOA sin web propia. Si está en Booking, le paga comisión por huéspedes que ya lo conocían; si no, el que lo encuentra en Google tiene que escribirle para saber precio y lugar. Se le ofrece su página de reservas con la seña, pago único.",
 };
 
 export type OrigenProspecto = "manual" | "sheets" | "scraper";

@@ -6,8 +6,7 @@ import {
     ClipboardList, Plus, Upload, Download, RefreshCw, Search, Target,
     Table2, Columns3, BarChart3, Loader2, ExternalLink, Instagram, Phone,
     AlertTriangle, CheckCircle2, Clock, Stethoscope, UtensilsCrossed, Globe,
-    ScanSearch, Copy, Trash2, X, Handshake,
-} from "lucide-react";
+    ScanSearch, Copy, Trash2, X, Handshake, BedDouble } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import type {
@@ -47,6 +46,7 @@ const SISTEMA_ICONS: Record<Sistema, typeof Globe> = {
     vivomenu: UtensilsCrossed,
     agencias: Handshake,
     odontologia: Stethoscope,
+    alojamientos: BedDouble,
 };
 
 /**
@@ -731,6 +731,23 @@ export default function ProspeccionPage() {
                         <p className="text-xs sm:text-sm text-emerald-100 font-bold">Agencias sin mail: contactar a mano</p>
                         <p className="text-[11px] text-emerald-200/70">
                             Las de mail las escribe la rutina de las 15 h. Estas van por WhatsApp o Instagram, con un toque.
+                        </p>
+                    </div>
+                    <span className="text-emerald-300 text-sm font-bold">→</span>
+                </Link>
+            )}
+
+            {/* Alojamientos: desde el 2026-12-06, igual que VivoMenu, desde el celular. */}
+            {sistemaActivo === "alojamientos" && (
+                <Link
+                    href="/prospeccion/alojamientos"
+                    className="rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.07] p-4 flex items-center gap-3 hover:border-emerald-400/50 transition-colors"
+                >
+                    <BedDouble className="w-4 h-4 text-emerald-300 shrink-0" />
+                    <div className="flex-1">
+                        <p className="text-xs sm:text-sm text-emerald-100 font-bold">Alojamientos: trabajá desde acá</p>
+                        <p className="text-[11px] text-emerald-200/70">
+                            Los del día con el mensaje escrito (en Booking o no), el día 3 con la página de ejemplo, y los que contestaron.
                         </p>
                     </div>
                     <span className="text-emerald-300 text-sm font-bold">→</span>

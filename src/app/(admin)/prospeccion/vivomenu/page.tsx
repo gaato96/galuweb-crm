@@ -29,7 +29,7 @@ import { prospectosStore, listasStore, mensajeError } from "@/lib/store";
 import type { Prospecto, ListaProspeccion } from "@/lib/types";
 import { proximaAccion, diasDesde } from "@/lib/prospeccion";
 import {
-    generarMensajeVivoMenu, canalVivo, vivoDe, prioridadVivo, calcularRampaVivoMenu, avisoDiaVivoMenu,
+    generarMensajeVivoMenu, canalVivo, vivoDe, prioridadVivo, calcularRampaVivoMenu, avisoDiaVivoMenu, enPedidosYa,
     PASO_VIVOMENU_LABELS, type PasoMensajeVivoMenu, type CanalVivo,
 } from "@/lib/vivomenu-mensajes";
 import { linkWhatsapp, type AppWhatsapp } from "@/lib/odontologia-mensajes";
@@ -59,6 +59,7 @@ export default function VivoMenuLocalesPage() {
     const [app, setApp] = useState<AppWhatsapp>("business");
     const [escaneando, setEscaneando] = useState<{ hechos: number; total: number } | null>(null);
     const [verMas, setVerMas] = useState(false);
+    const [buscar, setBuscar] = useState("");
     const autoEscaneado = useRef(false);
     const cerradosAuto = useRef(false);
 
@@ -158,6 +159,20 @@ export default function VivoMenuLocalesPage() {
     const contestaron = useMemo(() => locales.filter((p) => p.estado === "respondio" || p.estado === "reunion"), [locales]);
     const clientes = locales.filter((p) => p.estado === "cliente").length;
 
+    /** Te contestó alguien: se lo busca entre los que se les escribió (también los cerrados: a veces contestan tarde). */
+    const encontrados = useMemo(() => {
+        const q = buscar.trim().toLowerCase();
+        if (!q) return [];
+        const digitos = q.replace(/\D/g, "");
+        return locales
+            .filter((p) => EN_CURSO.includes(p.estado) || p.estado === "sin_respuesta" || p.estado === "respondio")
+            .filter((p) => {
+                if (`${p.negocio} ${p.contacto_nombre} ${p.instagram_url}`.toLowerCase().includes(q)) return true;
+                return digitos.length >= 4 && (p.telefono_wa || "").replace(/\D/g, "").includes(digitos.slice(-8));
+            })
+            .slice(0, 8);
+    }, [buscar, locales]);
+
     // ─── Lectura automática de la ficha de Google ─────────────
 
     const escanear = useCallback(
@@ -244,8 +259,10 @@ export default function VivoMenuLocalesPage() {
     };
 
     const contesto = (p: Prospecto) => {
-        guardar(p, { estado: "respondio", fecha_respuesta: hoyISO() });
-        toast.success(`${nombreCorto(p.negocio)} pasó a "Contestaron"`);
+        if (p.estado !== "respondio") guardar(p, { estado: "respondio", fecha_respuesta: hoyISO() });
+        setBuscar("");
+        setPestania("contestaron");
+        toast.success(`${nombreCorto(p.negocio)} contestó: poné su nombre y elegí qué le respondés`);
     };
 
     const deshacerEnvio = (p: Prospecto) => guardar(p, { estado: "calificado", fecha_envio: null, mensaje_enviado: "" });
@@ -293,6 +310,35 @@ export default function VivoMenuLocalesPage() {
             </div>
 
             {aviso && <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] text-amber-200">{aviso}</p>}
+
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 space-y-2">
+                <label className="block space-y-1">
+                    <span className="text-[11px] font-bold text-emerald-200">¿Te contestó alguien? Buscalo acá</span>
+                    <input
+                        value={buscar}
+                        onChange={(e) => setBuscar(e.target.value)}
+                        placeholder="Nombre, local o número"
+                        className="w-full px-3 py-2.5 rounded-lg bg-background border border-border text-sm text-foreground"
+                    />
+                </label>
+                {buscar.trim() && encontrados.length === 0 && (
+                    <p className="text-[11px] text-muted-foreground">No hay nadie a quien le hayas escrito con ese nombre o número.</p>
+                )}
+                {encontrados.map((p) => (
+                    <div key={p.id} className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-foreground [overflow-wrap:anywhere]">
+                            {nombreCorto(p.negocio)}
+                            <span className="text-muted-foreground">
+                                {" · "}
+                                {p.estado === "enviado" ? "mensaje 1" : p.estado === "fu1" ? "día 3" : p.estado === "fu2" ? "día 8" : p.estado === "respondio" ? "ya contestó" : "cerrado"}
+                            </span>
+                        </span>
+                        <button onClick={() => contesto(p)} className="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold border border-emerald-500/40 bg-emerald-500/15 text-emerald-300">
+                            {p.estado === "respondio" ? "Abrir" : "Contestó"}
+                        </button>
+                    </div>
+                ))}
+            </div>
 
             <Pestanias
                 valor={pestania}
@@ -478,6 +524,7 @@ function TarjetaLocal({
         <Tarjeta p={p} extra={<span />}>
             <div className="flex flex-wrap gap-1.5">
                 {v?.categoria && <Chip>{v.categoria}</Chip>}
+                {enPedidosYa(p) && <Chip tono="alerta">En PedidosYa</Chip>}
                 {v?.delivery && <Chip tono="ok">Delivery</Chip>}
                 {v?.para_llevar && <Chip tono="ok">Para llevar</Chip>}
                 {v && !v.delivery && !v.para_llevar && v.salon && <Chip tono="alerta">Solo salón</Chip>}
@@ -560,6 +607,8 @@ function TarjetaContesto({
     onCliente: () => void;
 }) {
     const [carta, setCarta] = useState(p.revision_url);
+    const [nombre, setNombre] = useState(p.contacto_nombre);
+    useEffect(() => setNombre(p.contacto_nombre), [p.id, p.contacto_nombre]);
     const pasos: PasoMensajeVivoMenu[] = ["rama_dueno", "rama_empleado", "interes_tibio", "compromiso_visita", "fu3", "no_interesa"];
     return (
         <Tarjeta p={p} extra={<span />}>
@@ -567,9 +616,19 @@ function TarjetaContesto({
                 Contestó {p.fecha_respuesta ? `el ${p.fecha_respuesta.split("-").reverse().slice(0, 2).join("/")}` : ""}
                 {p.estado === "reunion" ? " · visita propuesta" : ""}
             </p>
+            <label className="block space-y-1 text-[11px] text-muted-foreground">
+                <span>¿Cómo se llama quien te contestó? (los mensajes lo usan)</span>
+                <input
+                    value={nombre}
+                    onChange={(e) => setNombre(e.target.value)}
+                    onBlur={() => nombre.trim() !== p.contacto_nombre && onGuardar({ contacto_nombre: nombre.trim() })}
+                    placeholder="Ej: Juan"
+                    className="w-full px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground"
+                />
+            </label>
             <div className="grid grid-cols-2 gap-2">
                 {pasos.map((paso) => (
-                    <Boton key={paso} onClick={() => onEnviar(paso, generarMensajeVivoMenu(paso, { ...p, revision_url: carta }))} tono={paso === "no_interesa" ? "neutro" : "personal"}>
+                    <Boton key={paso} onClick={() => onEnviar(paso, generarMensajeVivoMenu(paso, { ...p, revision_url: carta, contacto_nombre: nombre }))} tono={paso === "no_interesa" ? "neutro" : "personal"}>
                         <span className="text-[11px]">{PASO_VIVOMENU_LABELS[paso]}</span>
                     </Boton>
                 ))}
