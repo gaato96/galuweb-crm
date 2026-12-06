@@ -139,12 +139,13 @@ export default function VivoMenuLocalesPage() {
         [listaPorId]
     );
 
-    const escaneados = useMemo(
-        () => candidatos.filter((p) => vivoDe(p)).map((p) => ({ p, prioridad: prioridadVivo(p) })).sort((a, b) => b.prioridad - a.prioridad),
-        [candidatos]
-    );
-    const sinEscanear = useMemo(
-        () => candidatos.filter((p) => !vivoDe(p)).sort((a, b) => ordenPrevio(b) - ordenPrevio(a)),
+    // No se espera a la lectura de Google para mostrar la tarjeta: la importación
+    // del 2026-12-06 ya trae lo que ordena la cola (prioridad A, PedidosYa,
+    // reseñas, celular) y el mensaje no depende del escaneo. El escaneo suma los
+    // chips de delivery y para llevar cuando corre; los domingos y sábados no
+    // corre, y antes la pantalla quedaba en "Preparando los de hoy…".
+    const listos = useMemo(
+        () => [...candidatos].sort((a, b) => prioridadVivo(b) - prioridadVivo(a) || ordenPrevio(b) - ordenPrevio(a)),
         [candidatos, ordenPrevio]
     );
 
@@ -219,9 +220,9 @@ export default function VivoMenuLocalesPage() {
     useEffect(() => {
         if (cargando || autoEscaneado.current || aviso) return;
         autoEscaneado.current = true;
-        const faltan = restantesHoy + MARGEN_ESCANEO - escaneados.length;
-        if (faltan > 0 && sinEscanear.length > 0) escanear(sinEscanear.slice(0, faltan));
-    }, [cargando, aviso, restantesHoy, escaneados.length, sinEscanear, escanear]);
+        const porLeer = listos.slice(0, restantesHoy + MARGEN_ESCANEO).filter((p) => !vivoDe(p));
+        if (porLeer.length > 0) escanear(porLeer);
+    }, [cargando, aviso, restantesHoy, listos, escanear]);
 
     // El día 8 fue el último mensaje: a los tres días sin respuesta se cierra.
     useEffect(() => {
@@ -281,7 +282,6 @@ export default function VivoMenuLocalesPage() {
         (p) => p.estado === "enviado" && p.fecha_envio === hoy && Date.now() - new Date(p.updated_at || 0).getTime() < 15 * 60_000
     );
 
-    const listos = escaneados.map((x) => x.p);
     const visibles = verMas ? listos : listos.slice(0, Math.max(restantesHoy, 3));
 
     // ─── Pantalla ────────────────────────────────────────────
@@ -382,9 +382,7 @@ export default function VivoMenuLocalesPage() {
                             ? `Te quedan ${restantesHoy} de los ${rampa.porDia} de hoy. Primero los que hacen delivery o para llevar según Google.`
                             : `Ya hiciste los ${rampa.porDia} de hoy. Los que siguen son para mañana.`}
                     </p>
-                    {listos.length === 0 && !escaneando && (
-                        <Vacio texto={sinEscanear.length ? "Preparando los de hoy…" : "No quedan locales sin contactar en los listados."} />
-                    )}
+                    {listos.length === 0 && <Vacio texto="No quedan locales sin contactar en los listados." />}
                     {visibles.map((p) => (
                         <TarjetaLocal
                             key={p.id}
@@ -399,9 +397,9 @@ export default function VivoMenuLocalesPage() {
                             Ver {listos.length - visibles.length} más
                         </button>
                     )}
-                    {!escaneando && restantesHoy > 0 && listos.length < restantesHoy && sinEscanear.length > 0 && (
-                        <Boton onClick={() => escanear(sinEscanear.slice(0, restantesHoy - listos.length + MARGEN_ESCANEO))} tono="neutro">
-                            Preparar más locales
+                    {!escaneando && !aviso && visibles.some((p) => !vivoDe(p)) && (
+                        <Boton onClick={() => escanear(visibles.filter((p) => !vivoDe(p)))} tono="neutro">
+                            Leer delivery y para llevar en Google
                         </Boton>
                     )}
                 </section>
