@@ -23,7 +23,7 @@ export const ALOJ_CIUDAD = "Tucumán";
  * La página de ejemplo que va en el día 3. Vacía hasta que exista: mientras
  * tanto el mensaje ofrece mandarla en vez de pegar un link roto.
  */
-export const DEMO_ALOJAMIENTO = "";
+export const DEMO_ALOJAMIENTO = "https://galuweb.com/niebla-alta";
 
 /** Lo que se dice si preguntan el precio. A confirmar por Gastón. */
 export const PRECIO_PAGINA = "$290.000";
@@ -35,7 +35,7 @@ export const PASO_ALOJ_LABELS: Record<PasoMensajeAloj, string> = {
     fu1: "Día 3",
     fu2: "Día 8 (cierre)",
     recepcion: "Contestó la recepción",
-    pedir_datos: "Pedirle fotos y precios",
+    pedir_datos: "Le interesa: demo y pedirle fotos",
     precio: "Preguntó el precio",
     no_interesa: "No le interesa",
 };
@@ -166,7 +166,10 @@ export function generarMensajeAloj(paso: PasoMensajeAloj, p: Prospecto): string 
 
     if (paso === "fu1") {
         return DEMO_ALOJAMIENTO
-            ? `Hola de nuevo! No sé si llegaron a ver el mensaje. Les dejo una de ejemplo para que vean cómo queda: ${DEMO_ALOJAMIENTO}. Cualquier cosa me dicen.`
+            ? `Hola de nuevo! No sé si llegaron a ver el mensaje. Les dejo una de ejemplo para que vean cómo queda:
+${DEMO_ALOJAMIENTO}
+
+Cualquier cosa me dicen.`
             : "Hola de nuevo! No sé si llegaron a ver el mensaje. Si quieren les mando una de ejemplo para que vean cómo queda, sin compromiso.";
     }
 
@@ -182,16 +185,29 @@ export function generarMensajeAloj(paso: PasoMensajeAloj, p: Prospecto): string 
         const para = bookingConfirmado(p)
             ? "para que lo que hoy les llega por Booking les entre directo, sin comisión"
             : "con sus precios y la seña, para que les escriban directo";
-        return `Gracias${conNombre}! ¿Me podrás pasar el contacto del dueño o de quien se encarga de las reservas? Es para mostrarle una página de reservas propia, ${para}. Si preferís, pasale este mensaje y que me escriba cuando pueda.`;
+        // Con la demo: el recepcionista le pasa al dueño algo concreto, no "te escribió uno".
+        // El link al final y solo: pegado a un punto, algunos celulares lo cortan mal.
+        const demo = DEMO_ALOJAMIENTO ? `
+
+Así queda una de ejemplo: ${DEMO_ALOJAMIENTO}` : "";
+        return `Gracias${conNombre}! ¿Me podrás pasar el contacto del dueño o de quien se encarga de las reservas? Es para mostrarle una página de reservas propia, ${para}. Si preferís, pasale este mensaje y que me escriba cuando pueda.${demo}`;
     }
 
     if (paso === "pedir_datos") {
-        return `Buenísimo${conNombre}! Pasame unas fotos, las cabañas o habitaciones con lo que incluye cada una y los precios de temporada, y en un par de días te mando cómo quedaría la tuya.`;
+        // Primero que vea cómo queda, después se le piden las fotos.
+        const demo = DEMO_ALOJAMIENTO ? ` Mirá cómo queda una de ejemplo: ${DEMO_ALOJAMIENTO}` : "";
+        return `Buenísimo${conNombre}!${demo}
+
+Para armar la tuya pasame unas fotos, las cabañas o habitaciones con lo que incluye cada una y los precios de temporada, y en un par de días te mando cómo quedaría.`;
     }
 
     if (paso === "precio") {
         return `Es un solo pago de ${PRECIO_PAGINA}, la mitad para arrancar y la otra mitad cuando ya está andando. No hay comisión por reserva: lo que te paguen es todo tuyo.`;
     }
 
-    return `Dale${conNombre}, gracias igual por responder. Buena temporada!`;
+    // Sin presión, pero con la demo: si un día le interesa, ya sabe cómo queda.
+    return DEMO_ALOJAMIENTO
+        ? `Dale${conNombre}, gracias por responder! Si en algún momento les interesa, les dejo una de ejemplo de cómo quedan las páginas de reservas que armo: ${DEMO_ALOJAMIENTO}
+Buena temporada!`
+        : `Dale${conNombre}, gracias igual por responder. Buena temporada!`;
 }
