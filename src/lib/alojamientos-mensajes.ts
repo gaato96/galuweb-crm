@@ -110,7 +110,10 @@ export function telefonoFijo(p: Prospecto): "si" | "quizas" | "no" {
  *   2. hostels;
  *   3. hoteles y apart: contesta la recepción, hay que pedir por el dueño;
  *   4. los de teléfono fijo, al final.
- * Dentro de cada grupo, prioridad A, Booking y reseñas.
+ * Dentro de cada grupo, el celular confirmado por Google, prioridad A, Booking
+ * y reseñas. Desde el 2026-12-07 los teléfonos y las webs los confirmó Google
+ * (scripts/prospeccion/verificar-google.ts): el scrapeo había marcado "sin web"
+ * a lugares con web y "celular?" a fijos.
  */
 export function prioridadAloj(p: Prospecto): number {
     const notas = p.notas || "";
@@ -118,7 +121,10 @@ export function prioridadAloj(p: Prospecto): number {
     if (enBooking(p)) puntos += 20;
     if (p.telefono_wa) puntos += 10;
     const r = p.reviews_count ?? 0;
-    puntos += r >= 300 ? 20 : r >= 100 ? 15 : r >= 50 ? 10 : r >= 10 ? 5 : 0;
+    // Miles de reseñas es un lugar grande: tiene recepción y casi siempre web.
+    puntos += r > 1500 ? -25 : r >= 300 ? 20 : r >= 100 ? 15 : r >= 50 ? 10 : r >= 10 ? 5 : 0;
+    // El celular confirmado por Google (verificar-google.ts) va antes que el "celular?".
+    if (/tel celular(?!\?)/i.test(notas)) puntos += 15;
     const tipo = tipoAloj(p);
     if (tipo === "hostel") puntos -= 15;
     if (tipo === "hotel") puntos -= 60;

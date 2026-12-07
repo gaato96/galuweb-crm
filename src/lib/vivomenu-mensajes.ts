@@ -83,25 +83,94 @@ export function vivoDe(p: Prospecto): EscaneoVivo | null {
     return e?.vivo ?? null;
 }
 
+/** Lo que dejó verificar-google.ts: el nivel de precio de Google (0 a 4) o null. */
+function precioGoogle(p: Prospecto): number | null {
+    const g = (p.escaneo as { google?: { precio?: number | null } } | null)?.google;
+    return typeof g?.precio === "number" ? g.precio : null;
+}
+
+/** Lo que es de pedir y llevar: pizzería, lomitería, hamburguesería… */
+const RUBRO_DELIVERY = /pizz|r[aá]pida|hamburgues|lomit|sandwich|s[aá]ngu|rotiser|empanad|sushi|poller|delivery|para llevar|comida para llevar|milanes/i;
+/** Lo que es de sentarse: restaurante, bar, parrilla, cervecería, café. */
+const RUBRO_SALON = /restaurante|restaurant|\bbar\b|parrilla|cervecer|caf[eé]|bistr|resto\b|asador|vinoteca/i;
+
+/** Palabras que no distinguen a un local de otro, para encontrar sucursales. */
+const GENERICAS = new Set([
+    "la", "el", "los", "las", "de", "del", "y", "&", "pizzeria", "pizzería", "restaurante", "resto", "restó", "bar",
+    "sandwicheria", "sandwichería", "lomiteria", "lomitería", "parrilla", "rotiseria", "rotisería", "cafe", "café",
+    "hamburgueseria", "hamburguesería", "comidas", "comida", "rapida", "rápida", "casa", "sucursal", "suc",
+    "pizza", "pizzas", "sushi", "burger", "burgers", "empanadas", "pastas", "fabrica", "fábrica", "fast", "food",
+    "delivery", "house", "grill", "coffee", "beer", "drugstore", "kiosco", "the", "don", "doña", "mi", "tu", "su",
+    "esquina", "lomitos", "sanguches", "sandwiches", "heladeria", "heladería", "panaderia", "panadería",
+    "sangucheria", "sanguchería", "sabor", "sabores", "nuevo", "nueva", "abuela", "delicias", "empanada", "mila",
+    "milas", "polleria", "pollería", "combos", "horno", "como", "santa", "open", "king", "lista", "puro",
+    "barrio", "norte", "sur", "centro", "lomas", "mamá", "mama", "punto", "burguer", "burguers", "full", "casero",
+]);
+
+function claveNombre(negocio: string): string {
+    const palabras = negocio
+        .toLowerCase()
+        .split(/[\s\-–—|·,.()]+/)
+        .filter((w) => w.length > 1 && !GENERICAS.has(w));
+    // La primera palabra que distingue al local: "Leno Perón", "Leno Plaza
+    // Independencia" y "Leno Aconquija" son la misma cadena.
+    return palabras[0] || "";
+}
+
 /**
- * El orden de la cola. No es un juicio sobre el local: es a quién conviene
- * escribirle primero según lo que dice Google.
- *   · hace delivery o para llevar → tiene el pedido directo, es el cliente del plan;
- *   · solo salón → va al final (el plan entra por delivery);
- *   · las reseñas dicen cuánto movimiento hay.
+ * Las cadenas: el mismo nombre en dos o más locales del listado ("La Pizzada
+ * Centro", "La Pizzada Barrio Norte"). Devuelve los ids. Una cadena ya tiene
+ * su sistema o una persona que decide desde otro lado: va al final.
  */
-export function prioridadVivo(p: Prospecto): number {
+export function detectarCadenas(locales: Prospecto[]): Set<string> {
+    const porClave = new Map<string, string[]>();
+    for (const p of locales) {
+        const k = claveNombre(p.negocio || "");
+        if (k.length < 4) continue;
+        porClave.set(k, [...(porClave.get(k) || []), p.id]);
+    }
+    const ids = new Set<string>();
+    for (const lista of Array.from(porClave.values())) if (lista.length >= 2) lista.forEach((id: string) => ids.add(id));
+    return ids;
+}
+
+/**
+ * El orden de la cola (decisión de Gastón del 2026-12-07, después de que el
+ * orden anterior le puso primero a Il Postino, La Pizzada y Mi Nueva Estancia):
+ *   1. delivery y PedidosYa: el local chico que vive del pedido;
+ *   2. los que además tienen salón;
+ *   3. al final, las cadenas, los caros y los grandes de muchos años, que ya
+ *      tienen su sistema o no lo necesitan. Miles de reseñas es la señal de
+ *      "grande o de hace muchos años": no suma, resta.
+ * No es un juicio sobre el local: es a quién conviene escribirle primero.
+ */
+export function prioridadVivo(p: Prospecto, cadenas?: Set<string>): number {
     const v = vivoDe(p);
+    const rubro = `${p.rubro || ""} ${v?.categoria || ""}`;
     let puntos = 0;
-    if (v?.delivery) puntos += 40;
-    if (v?.para_llevar) puntos += 25;
-    if (v && !v.delivery && !v.para_llevar && v.salon) puntos -= 30;
+
+    if (enPedidosYa(p)) puntos += 40;
+    if (v?.delivery) puntos += 25;
+    if (v?.para_llevar) puntos += 10;
+    if (RUBRO_DELIVERY.test(rubro)) puntos += 15;
+
+    if (v?.salon) puntos -= 10;
+    if (v && !v.delivery && !v.para_llevar && v.salon) puntos -= 40;
+    if (RUBRO_SALON.test(rubro) && !RUBRO_DELIVERY.test(rubro)) puntos -= 15;
+
     const r = p.reviews_count ?? 0;
-    puntos += r >= 300 ? 20 : r >= 100 ? 15 : r >= 30 ? 10 : r >= 10 ? 5 : 0;
-    if (p.telefono_wa) puntos += 10;
-    // La importación del 2026-12-06 marcó "Prioridad A": celular, sin menú
-    // online ni web propia, y 30 reseñas o más.
-    if (/prioridad a\b/i.test(p.notas || "")) puntos += 15;
+    puntos += r > 4000 ? -90 : r > 2000 ? -60 : r > 1000 ? -30 : r > 400 ? 5 : r >= 30 ? 15 : 0;
+
+    const precio = precioGoogle(p);
+    if (precio !== null && precio >= 3) puntos -= 40;
+    if (precio === 1) puntos += 5;
+
+    if (cadenas?.has(p.id)) puntos -= 100;
+
+    const notas = p.notas || "";
+    if (/tel celular(?!\?)/i.test(notas)) puntos += 10;
+    else if (/tel fijo/i.test(notas)) puntos -= 30;
+    if (/prioridad a\b/i.test(notas)) puntos += 5;
     return puntos;
 }
 

@@ -29,7 +29,7 @@ import { prospectosStore, listasStore, mensajeError } from "@/lib/store";
 import type { Prospecto, ListaProspeccion } from "@/lib/types";
 import { proximaAccion, diasDesde } from "@/lib/prospeccion";
 import {
-    generarMensajeVivoMenu, canalVivo, vivoDe, prioridadVivo, calcularRampaVivoMenu, avisoDiaVivoMenu, enPedidosYa,
+    generarMensajeVivoMenu, canalVivo, vivoDe, prioridadVivo, detectarCadenas, calcularRampaVivoMenu, avisoDiaVivoMenu, enPedidosYa,
     PASO_VIVOMENU_LABELS, type PasoMensajeVivoMenu, type CanalVivo,
 } from "@/lib/vivomenu-mensajes";
 import { linkWhatsapp, type AppWhatsapp } from "@/lib/odontologia-mensajes";
@@ -145,8 +145,11 @@ export default function VivoMenuLocalesPage() {
     // chips de delivery y para llevar cuando corre; los domingos y sábados no
     // corre, y antes la pantalla quedaba en "Preparando los de hoy…".
     const listos = useMemo(
-        () => [...candidatos].sort((a, b) => prioridadVivo(b) - prioridadVivo(a) || ordenPrevio(b) - ordenPrevio(a)),
-        [candidatos, ordenPrevio]
+        () => {
+            const cadenas = detectarCadenas(locales);
+            return [...candidatos].sort((a, b) => prioridadVivo(b, cadenas) - prioridadVivo(a, cadenas) || ordenPrevio(b) - ordenPrevio(a));
+        },
+        [candidatos, locales, ordenPrevio]
     );
 
     const seguimientos = useMemo(
@@ -379,7 +382,7 @@ export default function VivoMenuLocalesPage() {
                 <section className="space-y-3">
                     <p className="text-[11px] text-muted-foreground leading-relaxed">
                         {restantesHoy > 0
-                            ? `Te quedan ${restantesHoy} de los ${rampa.porDia} de hoy. Primero los que hacen delivery o para llevar según Google.`
+                            ? `Te quedan ${restantesHoy} de los ${rampa.porDia} de hoy. Primero delivery y PedidosYa, después los que también tienen salón; las cadenas y los grandes, al final.`
                             : `Ya hiciste los ${rampa.porDia} de hoy. Los que siguen son para mañana.`}
                     </p>
                     {listos.length === 0 && <Vacio texto="No quedan locales sin contactar en los listados." />}
