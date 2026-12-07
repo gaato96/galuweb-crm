@@ -6,7 +6,7 @@ import {
     ClipboardList, Plus, Upload, Download, RefreshCw, Search, Target,
     Table2, Columns3, BarChart3, Loader2, ExternalLink, Instagram, Phone,
     AlertTriangle, CheckCircle2, Clock, Stethoscope, UtensilsCrossed, Globe,
-    ScanSearch, Copy, Trash2, X, Handshake, BedDouble } from "lucide-react";
+    ScanSearch, Copy, Trash2, X, Handshake, BedDouble, MoreHorizontal, SlidersHorizontal } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import type {
@@ -27,19 +27,28 @@ import {
     copiarASistema, indexarPorNegocio, gemeloYaContactado, fechaDeContacto, fueEnviado as yaSeEnvio,
     type CorteMetrica,
 } from "@/lib/prospeccion";
-import { calcularRampaVivoMenu, avisoDiaVivoMenu } from "@/lib/vivomenu-mensajes";
+import { calcularRampaVivoMenu, avisoDiaVivoMenu, prioridadVivo, detectarCadenas } from "@/lib/vivomenu-mensajes";
+import { prioridadAloj } from "@/lib/alojamientos-mensajes";
 import { resumenEscaneo, type EscaneoAutomatico } from "@/lib/escaneo-auto";
 import ProspectoModal from "./prospecto-modal";
 import ImportarPanel, { type DestinoImportacion } from "./importar-panel";
 
 type Vista = "cola" | "planilla" | "embudo" | "metricas";
 
-const VISTAS: { id: Vista; label: string; icon: typeof Target }[] = [
-    { id: "cola", label: "Cola del día", icon: Target },
-    { id: "planilla", label: "Planilla", icon: Table2 },
-    { id: "embudo", label: "Embudo", icon: Columns3 },
-    { id: "metricas", label: "Métricas", icon: BarChart3 },
+const VISTAS: { id: Vista; label: string; corto: string; icon: typeof Target }[] = [
+    { id: "cola", label: "Cola del día", corto: "Cola", icon: Target },
+    { id: "planilla", label: "Planilla", corto: "Planilla", icon: Table2 },
+    { id: "embudo", label: "Embudo", corto: "Embudo", icon: Columns3 },
+    { id: "metricas", label: "Métricas", corto: "Métricas", icon: BarChart3 },
 ];
+
+/**
+ * Los sistemas que se trabajan desde su pantalla del celular: su orden manda
+ * también acá, y no se les pide "el dato de personalización" (el mensaje sale
+ * de lo que trajo la importación, que va en las notas).
+ */
+const CON_PANTALLA_PROPIA: Sistema[] = ["alojamientos", "vivomenu"];
+const CLAVE_SISTEMA = "prospeccion-sistema";
 
 const SISTEMA_ICONS: Record<Sistema, typeof Globe> = {
     galu: Globe,
@@ -77,7 +86,7 @@ const COLUMNAS_PLANILLA: { label: string; oculta: string }[] = [
     { label: "Rubro", oculta: "hidden xl:table-cell" },
     { label: "Ciudad", oculta: "hidden 2xl:table-cell" },
     { label: "Canal", oculta: "hidden lg:table-cell" },
-    { label: "Clasif. web", oculta: "hidden xl:table-cell" },
+    { label: "Clasif. web", oculta: "hidden 2xl:table-cell" },
     { label: "Dato usado", oculta: "" },
     { label: "Nivel", oculta: "" },
     { label: "Leyó", oculta: "hidden 2xl:table-cell" },
@@ -95,9 +104,21 @@ export default function ProspeccionPage() {
     const [cargando, setCargando] = useState(true);
     const [errorCarga, setErrorCarga] = useState<string | null>(null);
 
-    // Arranca en agencias: es el carril que se trabaja todos los días y "galu"
-    // quedó archivado.
-    const [sistemaActivo, setSistemaActivo] = useState<Sistema>("agencias");
+    // Arranca en el último sistema que se usó; la primera vez, en alojamientos,
+    // que es lo que se trabaja desde el 2026-12-06 (agencias está en pausa).
+    const [sistemaActivo, setSistemaActivoState] = useState<Sistema>("alojamientos");
+    useEffect(() => {
+        try {
+            const guardado = localStorage.getItem(CLAVE_SISTEMA) as Sistema | null;
+            if (guardado && guardado in SISTEMA_LABELS) setSistemaActivoState(guardado);
+        } catch { /* sin storage: queda alojamientos */ }
+    }, []);
+    const setSistemaActivo = useCallback((s: Sistema) => {
+        setSistemaActivoState(s);
+        try { localStorage.setItem(CLAVE_SISTEMA, s); } catch { /* nada */ }
+    }, []);
+    const [verFiltros, setVerFiltros] = useState(false);
+    const [verTodosFollowUps, setVerTodosFollowUps] = useState(false);
     const [copiando, setCopiando] = useState(false);
     const [vista, setVista] = useState<Vista>("cola");
     const [busqueda, setBusqueda] = useState("");
@@ -193,6 +214,8 @@ export default function ProspeccionPage() {
         [prospectosDelSistema, indiceNegocios]
     );
 
+    const filtrosActivos = [filtroLista, filtroRubro, filtroEstado, filtroSegmento, filtroNivel, filtroGemelo].filter(Boolean).length;
+
     const filtrados = useMemo(() => {
         const q = normalizar(busqueda);
         return prospectosDelSistema.filter((p) => {
@@ -226,11 +249,21 @@ export default function ProspeccionPage() {
         // Los que no dan el volumen mínimo salen de la cola, pero se cuentan aparte:
         // un filtro que no se ve es un filtro en el que no se puede confiar.
         const descartables = pendientes.filter((p) => motivoFueraDeCola(p) !== null);
+        // Alojamientos y VivoMenu usan el mismo orden que su pantalla del
+        // celular: si no, esta cola le mostraba primero a los hoteles y a las
+        // cadenas que allá van al final.
+        const cadenas = sistemaActivo === "vivomenu" ? detectarCadenas(prospectosDelSistema) : undefined;
+        const orden =
+            sistemaActivo === "alojamientos"
+                ? (a: Prospecto, b: Prospecto) => prioridadAloj(b) - prioridadAloj(a)
+                : sistemaActivo === "vivomenu"
+                ? (a: Prospecto, b: Prospecto) => prioridadVivo(b, cadenas) - prioridadVivo(a, cadenas)
+                : compararParaCola(sistemaActivo);
         const trabajables = pendientes
             .filter((p) => motivoFueraDeCola(p) === null)
-            .sort(compararParaCola(sistemaActivo));
+            .sort(orden);
         return { cola: trabajables, fueraDeCola: descartables };
-    }, [filtrados, sistemaActivo]);
+    }, [filtrados, sistemaActivo, prospectosDelSistema]);
 
     /** Follow-ups que tocan hoy, según la cadencia del sistema activo. */
     const followUpsPendientes = useMemo(
@@ -621,35 +654,34 @@ export default function ProspeccionPage() {
     // ─── Render ───
     return (
         <div className="space-y-5 max-w-[1500px] mx-auto pb-12">
-            {/* Cabecera */}
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-gradient-to-r from-slate-900/90 via-slate-900/40 to-slate-900/90 border border-primary/20 p-5 sm:p-6 rounded-2xl shadow-xl relative overflow-hidden">
-                <div className="absolute -right-12 -top-12 w-48 h-48 bg-primary/10 rounded-full blur-3xl pointer-events-none" />
-                <div className="z-10 space-y-1">
-                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-primary/20 text-primary border border-primary/30 uppercase tracking-wide">
-                        Contacto en frío
-                    </span>
-                    <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight flex items-center gap-3">
-                        <ClipboardList className="w-7 h-7 text-primary" />
+            {/* Cabecera: compacta. Antes eran seis botones grandes que en el
+                celular ocupaban la pantalla entera antes de llegar a algo útil. */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0">
+                    <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight flex items-center gap-2.5">
+                        <ClipboardList className="w-6 h-6 text-primary shrink-0" />
                         Planilla de Prospectos
                     </h1>
-                    <p className="text-sm text-muted-foreground max-w-2xl">
-                        Pasá en limpio la prospección, escaneá cada negocio buscando el dato que hace funcionar el mensaje,
-                        y llevá el registro del embudo hasta la reunión.
+                    <p className="hidden sm:block text-xs text-muted-foreground mt-0.5">
+                        Contacto en frío: la cola de cada sistema, la planilla y el embudo hasta la reunión.
                     </p>
                 </div>
-
-                <div className="flex items-center gap-2 z-10 flex-wrap">
+                <div className="flex items-center gap-2">
                     <BotonHeader onClick={() => setMostrarImportar(true)} icon={Upload} label="Importar" primario />
                     <BotonHeader onClick={crearNuevo} icon={Plus} label="Nuevo" />
-                    <BotonHeader onClick={exportarCsv} icon={Download} label="Exportar" />
-                    <BotonHeader onClick={recalcular} icon={RefreshCw} label="Recalcular" cargando={recalculando} />
-                    <BotonHeader onClick={diagnosticar} icon={Stethoscope} label="Diagnóstico" />
-                    <BotonHeader onClick={() => setMostrarDuplicados(true)} icon={Copy} label="Duplicados" />
+                    <MasAcciones
+                        acciones={[
+                            { label: "Exportar CSV", icon: Download, onClick: exportarCsv },
+                            { label: recalculando ? "Recalculando…" : "Recalcular scores", icon: RefreshCw, onClick: recalcular },
+                            { label: "Diagnóstico", icon: Stethoscope, onClick: diagnosticar },
+                            { label: "Duplicados", icon: Copy, onClick: () => setMostrarDuplicados(true) },
+                        ]}
+                    />
                 </div>
             </div>
 
             {/* Sistema de prospección — comparten planilla, no guion de mensajes */}
-            <div className="flex gap-1.5 flex-wrap">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5">
                 {SISTEMAS_EN_ORDEN.map((s) => {
                     const Icon = SISTEMA_ICONS[s];
                     const cant = prospectos.filter((p) => p.sistema === s).length;
@@ -665,7 +697,7 @@ export default function ProspeccionPage() {
                                 setFiltroLista("");
                             }}
                             className={cn(
-                                "flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold border transition-all",
+                                "flex items-center gap-2 px-3 py-2 sm:px-4 sm:py-2.5 rounded-xl text-xs sm:text-sm font-bold border transition-all min-w-0",
                                 sistemaActivo === s
                                     ? "bg-primary text-primary-foreground border-primary shadow-md"
                                     : "bg-card border-border text-muted-foreground hover:text-foreground hover:border-primary/40",
@@ -675,9 +707,11 @@ export default function ProspeccionPage() {
                                 sistemaArchivado(s) && sistemaActivo !== s && "opacity-50"
                             )}
                         >
-                            <Icon className="w-4 h-4" />
-                            {SISTEMA_LABELS[s]}
-                            <span className={cn("px-1.5 py-0.5 rounded-full text-[10px] tabular-nums", sistemaActivo === s ? "bg-black/20" : "bg-secondary")}>
+                            <Icon className="w-4 h-4 shrink-0" />
+                            {/* En el celular, solo el nombre ("Alojamientos"); el producto va en sm+. */}
+                            <span className="truncate sm:hidden">{SISTEMA_LABELS[s].split(" — ")[0]}</span>
+                            <span className="hidden sm:inline">{SISTEMA_LABELS[s]}</span>
+                            <span className={cn("ml-auto sm:ml-0 px-1.5 py-0.5 rounded-full text-[10px] tabular-nums shrink-0", sistemaActivo === s ? "bg-black/20" : "bg-secondary")}>
                                 {cant}
                             </span>
                         </button>
@@ -790,7 +824,7 @@ export default function ProspeccionPage() {
             )}
 
             {/* KPIs */}
-            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="grid grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-3">
                 <Kpi label="En la planilla" valor={prospectosDelSistema.length} detalle={`${cola.length} sin contactar`} />
                 <Kpi
                     label="Enviados hoy"
@@ -820,46 +854,56 @@ export default function ProspeccionPage() {
                         <Clock className="w-4 h-4" />
                         Follow-ups que tocan ({followUpsPendientes.length})
                     </p>
-                    <div className="flex gap-2 overflow-x-auto pb-1">
-                        {followUpsPendientes.slice(0, 12).map(({ p, accion }) => (
+                    {/* En grilla, no en una fila que se desliza de costado. */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2">
+                        {followUpsPendientes.slice(0, verTodosFollowUps ? 40 : 4).map(({ p, accion }) => (
                             <button
                                 key={p.id}
                                 onClick={() => setSeleccionado(p)}
-                                className="shrink-0 text-left px-3 py-2 rounded-lg border border-amber-500/25 bg-background/50 hover:border-amber-500/50 transition-colors min-w-[190px]"
+                                className="min-w-0 text-left px-3 py-2 rounded-lg border border-amber-500/25 bg-background/50 hover:border-amber-500/50 transition-colors"
                             >
                                 <p className="text-xs font-bold text-foreground truncate">{p.negocio}</p>
-                                <p className="text-[11px] text-amber-300/80">
+                                <p className="text-[11px] text-amber-300/80 truncate">
                                     {accion && PASO_MENSAJE_LABELS[accion.paso]} · hace {accion?.dias} días
                                 </p>
                             </button>
                         ))}
                     </div>
+                    {followUpsPendientes.length > 4 && (
+                        <button
+                            onClick={() => setVerTodosFollowUps((v) => !v)}
+                            className="mt-2 text-[11px] font-bold text-amber-300 hover:text-amber-200"
+                        >
+                            {verTodosFollowUps ? "Ver menos" : `Ver los ${followUpsPendientes.length}`}
+                        </button>
+                    )}
                 </div>
             )}
 
             {/* Barra de vistas y filtros */}
             <div className="space-y-3">
-                <div className="flex gap-1.5 flex-wrap">
+                <div className="grid grid-cols-4 sm:flex sm:flex-wrap gap-1.5">
                     {VISTAS.map((v) => (
                         <button
                             key={v.id}
                             onClick={() => setVista(v.id)}
                             className={cn(
-                                "flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold border transition-all",
+                                "flex items-center justify-center gap-1.5 sm:gap-2 px-2 sm:px-4 py-2 rounded-xl text-xs font-bold border transition-all",
                                 vista === v.id
                                     ? "bg-primary text-primary-foreground border-primary shadow-md"
                                     : "bg-card border-border text-muted-foreground hover:text-foreground hover:border-primary/40"
                             )}
                         >
-                            <v.icon className="w-4 h-4" />
-                            {v.label}
+                            <v.icon className="w-4 h-4 shrink-0" />
+                            <span className="sm:hidden">{v.corto}</span>
+                            <span className="hidden sm:inline">{v.label}</span>
                         </button>
                     ))}
                 </div>
 
                 {vista !== "metricas" && (
                     <div className="flex gap-2 flex-wrap items-center">
-                        <div className="relative flex-1 min-w-[200px]">
+                        <div className="relative flex-1 min-w-0 md:min-w-[200px] md:flex-1 basis-[calc(100%-7rem)] md:basis-auto">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                             <input
                                 value={busqueda}
@@ -868,6 +912,20 @@ export default function ProspeccionPage() {
                                 className="w-full pl-9 pr-3 py-2 bg-card border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
                             />
                         </div>
+                        {/* En el celular los filtros van plegados: eran seis selects, uno por
+                            renglón, entre la cabecera y la cola. */}
+                        <button
+                            type="button"
+                            onClick={() => setVerFiltros((v) => !v)}
+                            className={cn(
+                                "md:hidden shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold",
+                                filtrosActivos > 0 ? "border-primary/50 bg-primary/15 text-primary" : "border-border bg-card text-muted-foreground"
+                            )}
+                        >
+                            <SlidersHorizontal className="w-3.5 h-3.5" />
+                            Filtros{filtrosActivos > 0 ? ` (${filtrosActivos})` : ""}
+                        </button>
+                        <div className={cn("w-full md:w-auto md:contents grid-cols-2 gap-2 [&>select]:min-w-0 [&>select]:w-full md:[&>select]:w-auto", verFiltros ? "grid" : "hidden")}>
                         {/* El listado va primero: es el corte más grueso, el que
                             separa una tanda de otra. Los demás filtran adentro. */}
                         {listasDelSistema.length > 0 && (
@@ -944,6 +1002,7 @@ export default function ProspeccionPage() {
                                 <option key={e} value={e}>{ESTADO_PROSPECTO_LABELS[e]}</option>
                             ))}
                         </select>
+                        </div>
                     </div>
                 )}
             </div>
@@ -982,6 +1041,7 @@ export default function ProspeccionPage() {
                             objetivoDiario={objetivoDiario}
                             esVivoMenu={sistemaActivo === "vivomenu"}
                             esAgencia={sistemaActivo === "agencias"}
+                            sinDato={CON_PANTALLA_PROPIA.includes(sistemaActivo)}
                             onEscanearBloque={escanearBloque}
                             escaneoLote={escaneoLote}
                             totalDelSistema={prospectosDelSistema.length}
@@ -1050,8 +1110,10 @@ export default function ProspeccionPage() {
 
 function VistaCola({
     cola, onAbrir, objetivoDiario, fueraDeCola, esVivoMenu, esAgencia, onEscanearBloque, escaneoLote, indiceNegocios,
-    totalDelSistema, yaTrabajados,
+    totalDelSistema, yaTrabajados, sinDato,
 }: {
+    /** Alojamientos y VivoMenu: no se pide el dato, se muestran las notas de la importación. */
+    sinDato: boolean;
     cola: Prospecto[];
     onAbrir: (p: Prospecto) => void;
     objetivoDiario: number;
@@ -1143,15 +1205,18 @@ function VistaCola({
                         </>
                     ) : (
                         <>
-                            {esVivoMenu
-                                ? "Ordenado por score. Acá casi todos están en Instagram-como-web, así que separar por segmento no distingue nada."
-                                : "Ordenado por segmento y después por score: primero Instagram-como-web, después sin web, y al final los que ya tienen una."}
-                            {" "}El escaneo trae de una la ficha de Google, las reseñas y la búsqueda por rubro; lo que encuentra queda guardado y el Instagram sigue siendo a mano.
+                            {sinDato
+                                ? esVivoMenu
+                                    ? "El mismo orden que la pantalla del celular: delivery y PedidosYa primero, después los que también tienen salón, y las cadenas y los grandes al final."
+                                    : "El mismo orden que la pantalla del celular: cabañas y posadas con celular primero, después hostels y hoteles, y los de teléfono fijo al final."
+                                : "Ordenado por segmento y después por score: primero Instagram-como-web, después sin web, y al final los que ya tienen una. El escaneo trae de una la ficha de Google, las reseñas y la búsqueda por rubro; lo que encuentra queda guardado y el Instagram sigue siendo a mano."}
                         </>
                     )}
                 </p>
-                <div className="grid gap-2">
-                    {bloque.map((p, i) => <FilaCola key={p.id} p={p} indice={i + 1} onAbrir={onAbrir} destacado gemelo={gemeloYaContactado(p, indiceNegocios)} />)}
+                {/* flex y no grid: en un grid la columna crece hasta el nombre más
+                    largo y la fila se salía de la pantalla del celular. */}
+                <div className="flex flex-col gap-2">
+                    {bloque.map((p, i) => <FilaCola key={p.id} p={p} indice={i + 1} onAbrir={onAbrir} destacado sinDato={sinDato} gemelo={gemeloYaContactado(p, indiceNegocios)} />)}
                 </div>
             </div>
 
@@ -1160,8 +1225,8 @@ function VistaCola({
                     <p className="text-xs font-bold text-muted-foreground uppercase tracking-wide mb-3">
                         Siguientes en la fila ({resto.length})
                     </p>
-                    <div className="grid gap-2">
-                        {resto.slice(0, 40).map((p, i) => <FilaCola key={p.id} p={p} indice={objetivoDiario + i + 1} onAbrir={onAbrir} gemelo={gemeloYaContactado(p, indiceNegocios)} />)}
+                    <div className="flex flex-col gap-2">
+                        {resto.slice(0, 40).map((p, i) => <FilaCola key={p.id} p={p} indice={objetivoDiario + i + 1} onAbrir={onAbrir} sinDato={sinDato} gemelo={gemeloYaContactado(p, indiceNegocios)} />)}
                     </div>
                     {resto.length > 40 && (
                         <p className="text-xs text-muted-foreground text-center mt-3">
@@ -1232,7 +1297,7 @@ function VistaCola({
                     )}
 
                     {verFuera && (
-                        <div className="grid gap-1.5 mt-3">
+                        <div className="flex flex-col gap-1.5 mt-3">
                             {fueraDeCola.slice(0, 30).map((p) => (
                                 <button
                                     key={p.id}
@@ -1263,8 +1328,8 @@ function VistaCola({
     );
 }
 
-function FilaCola({ p, indice, onAbrir, destacado, gemelo }: {
-    p: Prospecto; indice: number; onAbrir: (p: Prospecto) => void; destacado?: boolean;
+function FilaCola({ p, indice, onAbrir, destacado, gemelo, sinDato }: {
+    p: Prospecto; indice: number; onAbrir: (p: Prospecto) => void; destacado?: boolean; sinDato?: boolean;
     /** El mismo negocio en otro sistema, si ya se le escribió desde ahí. */
     gemelo?: Prospecto | null;
 }) {
@@ -1274,7 +1339,7 @@ function FilaCola({ p, indice, onAbrir, destacado, gemelo }: {
     return (
         <div
             className={cn(
-                "flex items-center gap-3 p-3 rounded-xl border bg-card transition-all hover:border-primary/40 cursor-pointer",
+                "flex items-center gap-2 sm:gap-3 p-2.5 sm:p-3 rounded-xl border bg-card transition-all hover:border-primary/40 cursor-pointer min-w-0",
                 destacado ? "border-primary/25" : "border-border"
             )}
             onClick={() => onAbrir(p)}
@@ -1307,7 +1372,9 @@ function FilaCola({ p, indice, onAbrir, destacado, gemelo }: {
             </div>
 
             <div className="hidden md:block min-w-0 flex-1 max-w-[280px]">
-                {p.dato_usado ? (
+                {sinDato ? (
+                    <p className="text-[11px] text-muted-foreground truncate" title={p.notas}>{p.notas}</p>
+                ) : p.dato_usado ? (
                     <p className="text-[11px] text-muted-foreground italic truncate" title={p.dato_usado}>&ldquo;{p.dato_usado}&rdquo;</p>
                 ) : (
                     <p className="text-[11px] text-rose-400/80">Falta el dato de personalización</p>
@@ -1315,17 +1382,21 @@ function FilaCola({ p, indice, onAbrir, destacado, gemelo }: {
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-secondary text-muted-foreground border border-border hidden sm:inline">
-                    {CLASIFICACION_WEB_LABELS[p.clasificacion_web]}
-                </span>
+                {!sinDato && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-secondary text-muted-foreground border border-border hidden lg:inline">
+                        {CLASIFICACION_WEB_LABELS[p.clasificacion_web]}
+                    </span>
+                )}
                 {nivel && (
                     <span className={cn("px-2 py-0.5 rounded-full text-[10px] font-bold border", NIVEL_DATO_COLORS[nivel])}>
                         N{nivel}
                     </span>
                 )}
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-primary/15 text-primary border border-primary/30 tabular-nums">
-                    {p.score}
-                </span>
+                {!sinDato && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-primary/15 text-primary border border-primary/30 tabular-nums">
+                        {p.score}
+                    </span>
+                )}
                 {link && (
                     <a
                         href={link.startsWith("http") ? link : `https://${link}`}
@@ -1450,7 +1521,7 @@ function VistaPlanilla({
                                         {p.canal === "whatsapp" ? <Phone className="w-3 h-3" /> : <Instagram className="w-3 h-3" />}
                                     </span>
                                 </td>
-                                <td className="px-3 py-2 text-muted-foreground whitespace-nowrap hidden xl:table-cell">{CLASIFICACION_WEB_LABELS[p.clasificacion_web]}</td>
+                                <td className="px-3 py-2 text-muted-foreground whitespace-nowrap hidden 2xl:table-cell">{CLASIFICACION_WEB_LABELS[p.clasificacion_web]}</td>
                                 <td className="px-3 py-2 text-muted-foreground max-w-[220px] truncate" title={p.dato_usado}>{p.dato_usado || "—"}</td>
                                 <td className="px-3 py-2">
                                     {nivel ? (
@@ -1490,19 +1561,24 @@ function VistaPlanilla({
 // ═══════════════════════════════════════════════════════════
 
 function VistaEmbudo({ prospectos, onAbrir }: { prospectos: Prospecto[]; onAbrir: (p: Prospecto) => void }) {
+    // En grilla y sin las columnas vacías: once columnas de 250 px obligaban a
+    // deslizar de costado, y casi todas estaban vacías.
+    const columnas = COLUMNAS_EMBUDO.map((estado) => ({ estado, items: prospectos.filter((p) => p.estado === estado) }));
+    const conAlgo = columnas.filter((c) => c.items.length > 0);
+    const vacias = columnas.filter((c) => c.items.length === 0);
+    if (conAlgo.length === 0) return <Vacio titulo="Sin resultados" detalle="Probá quitando algún filtro." />;
     return (
-        <div className="flex gap-3 overflow-x-auto pb-3">
-            {COLUMNAS_EMBUDO.map((estado) => {
-                const items = prospectos.filter((p) => p.estado === estado);
-                return (
-                    <div key={estado} className="shrink-0 w-[250px] rounded-2xl border border-border bg-card/50 p-3">
+        <div className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {conAlgo.map(({ estado, items }) => (
+                    <div key={estado} className="min-w-0 rounded-2xl border border-border bg-card/50 p-3">
                         <div className="flex items-center justify-between mb-3">
                             <span className={cn("px-2 py-0.5 rounded-full text-[10px] font-bold border", ESTADO_PROSPECTO_COLORS[estado])}>
                                 {ESTADO_PROSPECTO_LABELS[estado]}
                             </span>
                             <span className="text-[11px] font-bold text-muted-foreground tabular-nums">{items.length}</span>
                         </div>
-                        <div className="space-y-2 max-h-[62vh] overflow-y-auto custom-scrollbar">
+                        <div className="space-y-2 max-h-[50vh] overflow-y-auto custom-scrollbar">
                             {items.slice(0, 60).map((p) => (
                                 <button
                                     key={p.id}
@@ -1516,11 +1592,18 @@ function VistaEmbudo({ prospectos, onAbrir }: { prospectos: Prospecto[]; onAbrir
                                     )}
                                 </button>
                             ))}
-                            {items.length === 0 && <p className="text-[11px] text-muted-foreground/60 text-center py-4">Vacío</p>}
+                            {items.length > 60 && (
+                                <p className="text-[10px] text-muted-foreground text-center">y {items.length - 60} más (están en la Planilla)</p>
+                            )}
                         </div>
                     </div>
-                );
-            })}
+                ))}
+            </div>
+            {vacias.length > 0 && (
+                <p className="text-[11px] text-muted-foreground">
+                    Sin nadie en: {vacias.map((c) => ESTADO_PROSPECTO_LABELS[c.estado]).join(" · ")}
+                </p>
+            )}
         </div>
     );
 }
@@ -1666,6 +1749,41 @@ function TablaMetrica({ titulo, nota, cortes }: { titulo: string; nota: string; 
 const selectCls =
     "px-3 py-2 bg-card border border-border rounded-xl text-xs font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 cursor-pointer";
 
+/** Las herramientas que se usan poco, en un menú: no compiten con Importar y Nuevo. */
+function MasAcciones({ acciones }: { acciones: { label: string; icon: typeof Plus; onClick: () => void }[] }) {
+    const [abierto, setAbierto] = useState(false);
+    return (
+        <div className="relative">
+            <button
+                onClick={() => setAbierto((v) => !v)}
+                className="flex items-center gap-2 px-3 py-2 sm:py-2.5 rounded-xl text-xs font-bold border bg-secondary/70 border-border text-foreground hover:bg-secondary"
+                aria-expanded={abierto}
+                aria-label="Más herramientas"
+            >
+                <MoreHorizontal className="w-4 h-4" />
+                <span className="hidden sm:inline">Más</span>
+            </button>
+            {abierto && (
+                <>
+                    <div className="fixed inset-0 z-30" onClick={() => setAbierto(false)} />
+                    <div className="absolute right-0 mt-2 z-40 w-52 rounded-xl border border-border bg-card shadow-xl p-1.5">
+                        {acciones.map((a) => (
+                            <button
+                                key={a.label}
+                                onClick={() => { setAbierto(false); a.onClick(); }}
+                                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold text-foreground hover:bg-secondary text-left"
+                            >
+                                <a.icon className="w-4 h-4 text-muted-foreground" />
+                                {a.label}
+                            </button>
+                        ))}
+                    </div>
+                </>
+            )}
+        </div>
+    );
+}
+
 function BotonHeader({
     onClick, icon: Icon, label, primario, cargando,
 }: { onClick: () => void; icon: typeof Plus; label: string; primario?: boolean; cargando?: boolean }) {
@@ -1674,7 +1792,7 @@ function BotonHeader({
             onClick={onClick}
             disabled={cargando}
             className={cn(
-                "flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold border transition-all disabled:opacity-50",
+                "flex items-center gap-2 px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl text-xs font-bold border transition-all disabled:opacity-50",
                 primario
                     ? "bg-primary text-primary-foreground border-primary shadow-lg hover:bg-primary/90"
                     : "bg-secondary/70 border-border text-foreground hover:bg-secondary"
@@ -1783,10 +1901,10 @@ function Kpi({
         alerta: "text-rose-400",
     };
     return (
-        <div className="rounded-2xl border border-border bg-card p-4">
-            <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wide">{label}</p>
-            <p className={cn("text-2xl font-extrabold mt-1 tabular-nums", colores[tono])}>{valor}</p>
-            {detalle && <p className="text-[11px] text-muted-foreground mt-0.5">{detalle}</p>}
+        <div className="min-w-0 rounded-xl sm:rounded-2xl border border-border bg-card p-2.5 sm:p-4">
+            <p className="text-[9px] sm:text-[10px] font-bold text-muted-foreground uppercase tracking-wide leading-tight truncate">{label}</p>
+            <p className={cn("text-lg sm:text-2xl font-extrabold mt-0.5 sm:mt-1 tabular-nums", colores[tono])}>{valor}</p>
+            {detalle && <p className="text-[10px] sm:text-[11px] text-muted-foreground sm:mt-0.5 truncate">{detalle}</p>}
         </div>
     );
 }
