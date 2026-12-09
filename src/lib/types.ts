@@ -1198,7 +1198,8 @@ export const ESTADO_PROSPECTO_LABELS: Record<EstadoProspecto, string> = {
     sin_respuesta: "Sin respuesta",
     respondio: "Respondió",
     acordado: "Acordado — espera trabajo",
-    revision_enviada: "Análisis enviado",
+    // Galu: el análisis. Alojamientos y Sarvo: el precio (celular-prospeccion.ts).
+    revision_enviada: "Análisis / precio enviado",
     reunion: "Reunión agendada",
     cliente: "Cliente",
 };

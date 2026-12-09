@@ -10,7 +10,11 @@
 //
 //   · Hoy          — los del día, ordenados por prioridad, con el mensaje escrito.
 //   · Seguir       — el día 3 y el día 8. A los tres días del último se cierra.
-//   · Contestaron  — los que respondieron, con el mensaje de cada paso.
+//   · Contestaron  — los que respondieron, con el mensaje de cada paso. El que
+//                    preguntó el precio sale de acá y vuelve en Seguir a los dos días.
+//
+// Arriba, el buscador encuentra a cualquiera y carga uno nuevo pegando el link
+// de Instagram (lo viste en una publicidad): le escribís hoy, fuera de la cola.
 //
 // La cuota sube de a poco para no quemar el número de WhatsApp (son mensajes
 // en frío a gente que no te tiene agendado): 15, 25 y 30 por día.
@@ -29,12 +33,16 @@ import {
 import { linkWhatsapp, type AppWhatsapp } from "@/lib/odontologia-mensajes";
 import { nombreCorto } from "@/lib/turnos";
 import { Tarjeta, Boton, Vacio, Pestanias } from "@/components/prospeccion/celular";
+import { BuscarOCargar } from "@/components/prospeccion/buscar-o-cargar";
+import {
+    cambiosAlPasarPrecio, seguimientoPrecio, precioParaCerrar, esperaPorPrecio, camposAltaRapida, type AltaRapida,
+} from "@/lib/celular-prospeccion";
 
 type Pestania = "hoy" | "seguir" | "contestaron";
 
 const SISTEMA = "alojamientos" as const;
 const SIN_CONTACTAR = ["sin_calificar", "calificado"];
-const EN_CURSO = ["enviado", "fu1", "fu2"];
+const EN_CURSO = ["enviado", "fu1", "fu2", "revision_enviada"];
 const DIAS_PARA_CERRAR = 3;
 const RAMPA = [15, 25];
 const TECHO = 30;
@@ -56,7 +64,8 @@ export default function AlojamientosPage() {
     const [esAndroid, setEsAndroid] = useState(false);
     const [app, setApp] = useState<AppWhatsapp>("business");
     const [verMas, setVerMas] = useState(false);
-    const [buscar, setBuscar] = useState("");
+    /** El que buscaste o cargaste para escribirle hoy, fuera de la cola. */
+    const [foco, setFoco] = useState<string | null>(null);
     const cerradosAuto = useRef(false);
 
     useEffect(() => {
@@ -139,33 +148,24 @@ export default function AlojamientosPage() {
                 .filter((x) => x.accion?.vencido && (x.accion.paso === "fu1" || x.accion.paso === "fu2")),
         [alojamientos]
     );
+    const seguimientosPrecio = useMemo(
+        () => alojamientos.map((p) => ({ p, s: seguimientoPrecio(p) })).filter((x) => x.s),
+        [alojamientos]
+    );
     const enCurso = useMemo(() => alojamientos.filter((p) => EN_CURSO.includes(p.estado)), [alojamientos]);
     const contestaron = useMemo(() => alojamientos.filter((p) => p.estado === "respondio" || p.estado === "reunion"), [alojamientos]);
     const clientes = alojamientos.filter((p) => p.estado === "cliente").length;
-
-    /** Te contestó alguien: se lo busca entre los que se les escribió (también los cerrados: a veces contestan tarde). */
-    const encontrados = useMemo(() => {
-        const q = buscar.trim().toLowerCase();
-        if (!q) return [];
-        const digitos = q.replace(/\D/g, "");
-        return alojamientos
-            .filter((p) => EN_CURSO.includes(p.estado) || p.estado === "sin_respuesta" || p.estado === "respondio")
-            .filter((p) => {
-                if (`${p.negocio} ${p.contacto_nombre} ${p.ciudad}`.toLowerCase().includes(q)) return true;
-                // Un número pegado desde WhatsApp ("+54 9 381 555-1234"): alcanza con los últimos dígitos.
-                return digitos.length >= 4 && (p.telefono_wa || "").replace(/\D/g, "").includes(digitos.slice(-8));
-            })
-            .slice(0, 8);
-    }, [buscar, alojamientos]);
 
     // El día 8 fue el último mensaje: a los tres días sin respuesta se cierra.
     useEffect(() => {
         if (cargando || cerradosAuto.current) return;
         cerradosAuto.current = true;
-        const vencidos = alojamientos.filter((p) => p.estado === "fu2" && p.fecha_fu2 && diasDesde(p.fecha_fu2) >= DIAS_PARA_CERRAR);
+        const vencidos = alojamientos.filter(
+            (p) => (p.estado === "fu2" && p.fecha_fu2 && diasDesde(p.fecha_fu2) >= DIAS_PARA_CERRAR) || precioParaCerrar(p)
+        );
         if (vencidos.length === 0) return;
         vencidos.forEach((p) => guardar(p, { estado: "sin_respuesta" }));
-        toast.info(`${vencidos.length} sin respuesta después del día 8: cerrados`);
+        toast.info(`${vencidos.length} sin respuesta después del último mensaje: cerrados`);
     }, [cargando, alojamientos, guardar]);
 
     // ─── Mandar ──────────────────────────────────────────────
@@ -181,13 +181,37 @@ export default function AlojamientosPage() {
         else if (paso === "fu1") guardar(p, { estado: "fu1", fecha_fu1: hoyISO() });
         else if (paso === "fu2") guardar(p, { estado: "fu2", fecha_fu2: hoyISO() });
         else if (paso === "no_interesa") guardar(p, { estado: "descartado", motivo_descarte: "Dijo que no" });
+        else if (paso === "precio") {
+            guardar(p, cambiosAlPasarPrecio(p));
+            toast.success(`${nombreCorto(p.negocio)}: en dos días te aparece en Seguir para preguntarle si lo pensó`);
+        } else if (paso === "fu_precio") guardar(p, { fecha_revision_fu1: hoyISO() });
     };
 
     const contesto = (p: Prospecto) => {
         if (p.estado !== "respondio") guardar(p, { estado: "respondio", fecha_respuesta: hoyISO() });
-        setBuscar("");
         setPestania("contestaron");
         toast.success(`${nombreCorto(p.negocio)} contestó: poné su nombre y elegí qué le respondés`);
+    };
+
+    /** Le escribís hoy aunque no le toque: va arriba de todo en "Hoy". */
+    const escribirHoy = (p: Prospecto) => {
+        if (!SIN_CONTACTAR.includes(p.estado)) guardar(p, { estado: "calificado", motivo_descarte: "" });
+        setFoco(p.id);
+        setPestania("hoy");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+
+    const cargarNuevo = async (a: AltaRapida) => {
+        try {
+            const creado = await prospectosStore.create({ ...camposAltaRapida(a), sistema: SISTEMA, rubro: "Alojamiento" }, alojamientos);
+            setUniverso((prev) => [creado, ...prev]);
+            toast.success(`${nombreCorto(creado.negocio)} cargado: está arriba de todo en "Hoy"`);
+            escribirHoy(creado);
+            return creado;
+        } catch (e) {
+            toast.error(mensajeError(e));
+            return null;
+        }
     };
 
     const deshacerEnvio = (p: Prospecto) => guardar(p, { estado: "calificado", fecha_envio: null, mensaje_enviado: "" });
@@ -205,7 +229,9 @@ export default function AlojamientosPage() {
     const recientes = alojamientos.filter(
         (p) => p.estado === "enviado" && p.fecha_envio === hoy && Date.now() - new Date(p.updated_at || 0).getTime() < 15 * 60_000
     );
-    const visibles = verMas ? listos : listos.slice(0, Math.max(restantesHoy, 3));
+    const enFoco = alojamientos.find((p) => p.id === foco && !yaContactado(p));
+    const cola = enFoco ? listos.filter((p) => p.id !== enFoco.id) : listos;
+    const visibles = verMas ? cola : cola.slice(0, Math.max(restantesHoy, 3));
 
     // ─── Pantalla ────────────────────────────────────────────
 
@@ -232,41 +258,21 @@ export default function AlojamientosPage() {
                 <Contador valor={String(clientes)} label="Clientes" />
             </div>
 
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 space-y-2">
-                <label className="block space-y-1">
-                    <span className="text-[11px] font-bold text-emerald-200">¿Te contestó alguien? Buscalo acá</span>
-                    <input
-                        value={buscar}
-                        onChange={(e) => setBuscar(e.target.value)}
-                        placeholder="Nombre, alojamiento o número"
-                        className="w-full px-3 py-2.5 rounded-lg bg-background border border-border text-sm text-foreground"
-                    />
-                </label>
-                {buscar.trim() && encontrados.length === 0 && (
-                    <p className="text-[11px] text-muted-foreground">No hay nadie a quien le hayas escrito con ese nombre o número.</p>
-                )}
-                {encontrados.map((p) => (
-                    <div key={p.id} className="flex items-center justify-between gap-2">
-                        <span className="text-xs text-foreground [overflow-wrap:anywhere]">
-                            {nombreCorto(p.negocio)}
-                            <span className="text-muted-foreground">
-                                {" · "}
-                                {p.estado === "enviado" ? "mensaje 1" : p.estado === "fu1" ? "día 3" : p.estado === "fu2" ? "día 8" : p.estado === "respondio" ? "ya contestó" : "cerrado"}
-                            </span>
-                        </span>
-                        <button onClick={() => contesto(p)} className="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold border border-emerald-500/40 bg-emerald-500/15 text-emerald-300">
-                            {p.estado === "respondio" ? "Abrir" : "Contestó"}
-                        </button>
-                    </div>
-                ))}
-            </div>
+            <BuscarOCargar
+                prospectos={alojamientos}
+                que="alojamiento"
+                onEscribirHoy={escribirHoy}
+                onContesto={contesto}
+                onAbrir={() => setPestania("contestaron")}
+                onCargar={cargarNuevo}
+            />
 
             <Pestanias
                 valor={pestania}
                 onCambio={setPestania}
                 opciones={[
                     { id: "hoy", label: "Hoy", cant: Math.min(listos.length, restantesHoy), icon: MessageCircle },
-                    { id: "seguir", label: "Seguir", cant: seguimientos.length, icon: Clock },
+                    { id: "seguir", label: "Seguir", cant: seguimientos.length + seguimientosPrecio.length, icon: Clock },
                     { id: "contestaron", label: "Contestaron", cant: contestaron.length, icon: Reply },
                 ]}
             />
@@ -306,7 +312,23 @@ export default function AlojamientosPage() {
                             ))}
                         </div>
                     )}
-                    {listos.length === 0 && <Vacio texto="No quedan alojamientos sin contactar." />}
+                    {enFoco && (
+                        <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-[11px]">
+                                <span className="font-bold text-emerald-300">Le escribís hoy, aunque no le toque</span>
+                                <button onClick={() => setFoco(null)} className="text-muted-foreground">Sacar</button>
+                            </div>
+                            <TarjetaAloj
+                                p={enFoco}
+                                onEnviar={(texto) => enviar(enFoco, "primer_contacto", texto)}
+                                onDescartar={() => {
+                                    guardar(enFoco, { estado: "descartado", motivo_descarte: "No califica (visto desde el celular)" });
+                                    setFoco(null);
+                                }}
+                            />
+                        </div>
+                    )}
+                    {listos.length === 0 && !enFoco && <Vacio texto="No quedan alojamientos sin contactar." />}
                     {visibles.map((p) => (
                         <TarjetaAloj
                             key={p.id}
@@ -315,18 +337,37 @@ export default function AlojamientosPage() {
                             onDescartar={() => guardar(p, { estado: "descartado", motivo_descarte: "No califica (visto desde el celular)" })}
                         />
                     ))}
-                    {!verMas && listos.length > visibles.length && (
+                    {!verMas && cola.length > visibles.length && (
                         <button onClick={() => setVerMas(true)} className="w-full text-xs text-muted-foreground py-2">
-                            Ver {listos.length - visibles.length} más
+                            Ver {cola.length - visibles.length} más
                         </button>
                     )}
                 </section>
             ) : pestania === "seguir" ? (
                 <section className="space-y-3">
                     <p className="text-[11px] text-muted-foreground leading-relaxed">
-                        Día 3 y día 8. Si alguno contestó, tocá &ldquo;Contestó&rdquo; y pasa a la otra pestaña.
+                        Día 3 y día 8, y a los dos días de pasarle el precio. Si alguno contestó, tocá &ldquo;Contestó&rdquo; y pasa a la otra pestaña.
                     </p>
-                    {seguimientos.length === 0 && <Vacio texto="No hay seguimientos que toquen hoy." />}
+                    {seguimientos.length === 0 && seguimientosPrecio.length === 0 && <Vacio texto="No hay seguimientos que toquen hoy." />}
+                    {seguimientosPrecio.map(({ p, s }) => {
+                        const texto = generarMensajeAloj("fu_precio", p);
+                        return (
+                            <Tarjeta key={p.id} p={p} extra={<span />}>
+                                <p className="text-[11px] text-amber-200/90">
+                                    Preguntó el precio el {p.fecha_revision!.split("-").reverse().slice(0, 2).join("/")} · hace {s!.dias} días
+                                </p>
+                                <VerMensaje texto={texto} />
+                                <div className="grid grid-cols-2 gap-2">
+                                    <Boton onClick={() => enviar(p, "fu_precio", texto)} tono="business" icon={MessageCircle}>
+                                        Enviar
+                                    </Boton>
+                                    <Boton onClick={() => contesto(p)} tono="ok" icon={Reply}>
+                                        Contestó
+                                    </Boton>
+                                </div>
+                            </Tarjeta>
+                        );
+                    })}
                     {seguimientos.map(({ p, accion }) => {
                         const paso = accion!.paso as "fu1" | "fu2";
                         const texto = generarMensajeAloj(paso, p);
@@ -356,7 +397,7 @@ export default function AlojamientosPage() {
                                 {enCurso.map((p) => (
                                     <div key={p.id} className="flex items-center justify-between gap-2">
                                         <span className="text-xs text-foreground [overflow-wrap:anywhere]">
-                                            {nombreCorto(p.negocio)} · {p.estado === "enviado" ? "mensaje 1" : p.estado === "fu1" ? "día 3" : "día 8"}
+                                            {nombreCorto(p.negocio)} · {esperaPorPrecio(p) ? "le pasaste el precio" : p.estado === "enviado" ? "mensaje 1" : p.estado === "fu1" ? "día 3" : "día 8"}
                                         </span>
                                         <button onClick={() => contesto(p)} className="shrink-0 text-[11px] font-bold text-emerald-300">
                                             Contestó

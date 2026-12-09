@@ -434,6 +434,7 @@ export type PasoTurnos =
     | "link"          // dijo "pasame": el link
     | "llamada"       // probó: los 15 minutos
     | "precio"        // preguntó cuánto sale
+    | "fu_precio"     // a los dos días de pasarle el precio, sin respuesta
     | "referido"      // fundador en el día 7 o el 30: dos colegas
     | "no_interesa";  // dijo que no: se le deja la demo igual
 
@@ -445,6 +446,7 @@ export const PASO_TURNOS_LABELS: Record<PasoTurnos, string> = {
     link: "Dijo que sí: el link",
     llamada: "Probó: los 15 minutos",
     precio: "Preguntó el precio",
+    fu_precio: "Seguimiento del precio",
     referido: "Fundador: dos colegas",
     no_interesa: "Dijo que no: la demo igual",
 };
@@ -615,6 +617,9 @@ export function generarMensajeTurnos(paso: PasoTurnos, p: Prospecto, canal: Cana
 
         case "precio":
             return `El primer mes es gratis y la cargo yo. Después son ${PRECIO_NIVEL_1 || "[PRECIO DEL NIVEL 1 — se decide el 13/11]"} por mes, en pesos, y ese precio te queda fijo seis meses. Si en el mes no te entra ningún turno por la página, la apagamos y no pagás nada.`;
+
+        case "fu_precio":
+            return `${nombre ? `Hola ${nombre}! ` : "Hola! "}Pudiste pensar lo de la página de turnos? El primer mes es gratis y la cargo yo, así que para probarla no tenés que hacer nada. Si querés, te la dejo andando esta semana.`;
 
         case "referido":
             return [

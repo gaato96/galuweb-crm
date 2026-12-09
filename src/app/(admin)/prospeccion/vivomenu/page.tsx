@@ -35,6 +35,8 @@ import {
 import { linkWhatsapp, type AppWhatsapp } from "@/lib/odontologia-mensajes";
 import { nombreCorto } from "@/lib/turnos";
 import { Tarjeta, Boton, Vacio, Pestanias } from "@/components/prospeccion/celular";
+import { BuscarOCargar } from "@/components/prospeccion/buscar-o-cargar";
+import { camposAltaRapida, type AltaRapida } from "@/lib/celular-prospeccion";
 
 type Pestania = "hoy" | "seguir" | "contestaron";
 
@@ -59,7 +61,8 @@ export default function VivoMenuLocalesPage() {
     const [app, setApp] = useState<AppWhatsapp>("business");
     const [escaneando, setEscaneando] = useState<{ hechos: number; total: number } | null>(null);
     const [verMas, setVerMas] = useState(false);
-    const [buscar, setBuscar] = useState("");
+    /** El que buscaste o cargaste para escribirle hoy, fuera de la cola. */
+    const [foco, setFoco] = useState<string | null>(null);
     const autoEscaneado = useRef(false);
     const cerradosAuto = useRef(false);
 
@@ -163,20 +166,6 @@ export default function VivoMenuLocalesPage() {
     const contestaron = useMemo(() => locales.filter((p) => p.estado === "respondio" || p.estado === "reunion"), [locales]);
     const clientes = locales.filter((p) => p.estado === "cliente").length;
 
-    /** Te contestó alguien: se lo busca entre los que se les escribió (también los cerrados: a veces contestan tarde). */
-    const encontrados = useMemo(() => {
-        const q = buscar.trim().toLowerCase();
-        if (!q) return [];
-        const digitos = q.replace(/\D/g, "");
-        return locales
-            .filter((p) => EN_CURSO.includes(p.estado) || p.estado === "sin_respuesta" || p.estado === "respondio")
-            .filter((p) => {
-                if (`${p.negocio} ${p.contacto_nombre} ${p.instagram_url}`.toLowerCase().includes(q)) return true;
-                return digitos.length >= 4 && (p.telefono_wa || "").replace(/\D/g, "").includes(digitos.slice(-8));
-            })
-            .slice(0, 8);
-    }, [buscar, locales]);
-
     // ─── Lectura automática de la ficha de Google ─────────────
 
     const escanear = useCallback(
@@ -264,9 +253,29 @@ export default function VivoMenuLocalesPage() {
 
     const contesto = (p: Prospecto) => {
         if (p.estado !== "respondio") guardar(p, { estado: "respondio", fecha_respuesta: hoyISO() });
-        setBuscar("");
         setPestania("contestaron");
         toast.success(`${nombreCorto(p.negocio)} contestó: poné su nombre y elegí qué le respondés`);
+    };
+
+    /** Le escribís hoy aunque no le toque: va arriba de todo en "Hoy". */
+    const escribirHoy = (p: Prospecto) => {
+        if (!SIN_CONTACTAR.includes(p.estado)) guardar(p, { estado: "calificado", motivo_descarte: "" });
+        setFoco(p.id);
+        setPestania("hoy");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+
+    const cargarNuevo = async (a: AltaRapida) => {
+        try {
+            const creado = await prospectosStore.create({ ...camposAltaRapida(a), sistema: SISTEMA }, locales);
+            setUniverso((prev) => [creado, ...prev]);
+            toast.success(`${nombreCorto(creado.negocio)} cargado: está arriba de todo en "Hoy"`);
+            escribirHoy(creado);
+            return creado;
+        } catch (e) {
+            toast.error(mensajeError(e));
+            return null;
+        }
     };
 
     const deshacerEnvio = (p: Prospecto) => guardar(p, { estado: "calificado", fecha_envio: null, mensaje_enviado: "" });
@@ -285,7 +294,9 @@ export default function VivoMenuLocalesPage() {
         (p) => p.estado === "enviado" && p.fecha_envio === hoy && Date.now() - new Date(p.updated_at || 0).getTime() < 15 * 60_000
     );
 
-    const visibles = verMas ? listos : listos.slice(0, Math.max(restantesHoy, 3));
+    const enFoco = locales.find((p) => p.id === foco && !yaContactado(p));
+    const cola = enFoco ? listos.filter((p) => p.id !== enFoco.id) : listos;
+    const visibles = verMas ? cola : cola.slice(0, Math.max(restantesHoy, 3));
 
     // ─── Pantalla ────────────────────────────────────────────
 
@@ -314,34 +325,14 @@ export default function VivoMenuLocalesPage() {
 
             {aviso && <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] text-amber-200">{aviso}</p>}
 
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 space-y-2">
-                <label className="block space-y-1">
-                    <span className="text-[11px] font-bold text-emerald-200">¿Te contestó alguien? Buscalo acá</span>
-                    <input
-                        value={buscar}
-                        onChange={(e) => setBuscar(e.target.value)}
-                        placeholder="Nombre, local o número"
-                        className="w-full px-3 py-2.5 rounded-lg bg-background border border-border text-sm text-foreground"
-                    />
-                </label>
-                {buscar.trim() && encontrados.length === 0 && (
-                    <p className="text-[11px] text-muted-foreground">No hay nadie a quien le hayas escrito con ese nombre o número.</p>
-                )}
-                {encontrados.map((p) => (
-                    <div key={p.id} className="flex items-center justify-between gap-2">
-                        <span className="text-xs text-foreground [overflow-wrap:anywhere]">
-                            {nombreCorto(p.negocio)}
-                            <span className="text-muted-foreground">
-                                {" · "}
-                                {p.estado === "enviado" ? "mensaje 1" : p.estado === "fu1" ? "día 3" : p.estado === "fu2" ? "día 8" : p.estado === "respondio" ? "ya contestó" : "cerrado"}
-                            </span>
-                        </span>
-                        <button onClick={() => contesto(p)} className="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold border border-emerald-500/40 bg-emerald-500/15 text-emerald-300">
-                            {p.estado === "respondio" ? "Abrir" : "Contestó"}
-                        </button>
-                    </div>
-                ))}
-            </div>
+            <BuscarOCargar
+                prospectos={locales}
+                que="local"
+                onEscribirHoy={escribirHoy}
+                onContesto={contesto}
+                onAbrir={() => setPestania("contestaron")}
+                onCargar={cargarNuevo}
+            />
 
             <Pestanias
                 valor={pestania}
@@ -385,7 +376,24 @@ export default function VivoMenuLocalesPage() {
                             ? `Te quedan ${restantesHoy} de los ${rampa.porDia} de hoy. Primero delivery y PedidosYa, después los que también tienen salón; las cadenas y los grandes, al final.`
                             : `Ya hiciste los ${rampa.porDia} de hoy. Los que siguen son para mañana.`}
                     </p>
-                    {listos.length === 0 && <Vacio texto="No quedan locales sin contactar en los listados." />}
+                    {enFoco && (
+                        <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-[11px]">
+                                <span className="font-bold text-emerald-300">Le escribís hoy, aunque no le toque</span>
+                                <button onClick={() => setFoco(null)} className="text-muted-foreground">Sacar</button>
+                            </div>
+                            <TarjetaLocal
+                                p={enFoco}
+                                onEnviar={(canal, texto) => enviar(enFoco, "primer_contacto", canal, texto)}
+                                onGuardar={(c) => guardar(enFoco, c)}
+                                onDescartar={() => {
+                                    guardar(enFoco, { estado: "descartado", motivo_descarte: "No califica (visto desde el celular)" });
+                                    setFoco(null);
+                                }}
+                            />
+                        </div>
+                    )}
+                    {listos.length === 0 && !enFoco && <Vacio texto="No quedan locales sin contactar en los listados." />}
                     {visibles.map((p) => (
                         <TarjetaLocal
                             key={p.id}
@@ -395,9 +403,9 @@ export default function VivoMenuLocalesPage() {
                             onDescartar={() => guardar(p, { estado: "descartado", motivo_descarte: "No califica (visto desde el celular)" })}
                         />
                     ))}
-                    {!verMas && listos.length > visibles.length && (
+                    {!verMas && cola.length > visibles.length && (
                         <button onClick={() => setVerMas(true)} className="w-full text-xs text-muted-foreground py-2">
-                            Ver {listos.length - visibles.length} más
+                            Ver {cola.length - visibles.length} más
                         </button>
                     )}
                     {!escaneando && !aviso && visibles.some((p) => !vivoDe(p)) && (

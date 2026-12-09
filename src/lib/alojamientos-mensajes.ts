@@ -28,7 +28,7 @@ export const DEMO_ALOJAMIENTO = "https://galuweb.com/niebla-alta";
 /** Lo que se dice si preguntan el precio. A confirmar por Gastón. */
 export const PRECIO_PAGINA = "$290.000";
 
-export type PasoMensajeAloj = "primer_contacto" | "fu1" | "fu2" | "recepcion" | "pedir_datos" | "precio" | "no_interesa";
+export type PasoMensajeAloj = "primer_contacto" | "fu1" | "fu2" | "recepcion" | "pedir_datos" | "precio" | "fu_precio" | "no_interesa";
 
 export const PASO_ALOJ_LABELS: Record<PasoMensajeAloj, string> = {
     primer_contacto: "Primer mensaje",
@@ -37,6 +37,7 @@ export const PASO_ALOJ_LABELS: Record<PasoMensajeAloj, string> = {
     recepcion: "Contestó la recepción",
     pedir_datos: "Le interesa: demo y pedirle fotos",
     precio: "Preguntó el precio",
+    fu_precio: "Seguimiento del precio",
     no_interesa: "No le interesa",
 };
 
@@ -203,6 +204,11 @@ Para armar la tuya pasame unas fotos, las cabañas o habitaciones con lo que inc
 
     if (paso === "precio") {
         return `Es un solo pago de ${PRECIO_PAGINA}, la mitad para arrancar y la otra mitad cuando ya está andando. No hay comisión por reserva: lo que te paguen es todo tuyo.`;
+    }
+
+    // A los dos días de pasarle el precio, sin respuesta (celular-prospeccion.ts).
+    if (paso === "fu_precio") {
+        return `Hola${conNombre}! Cómo va? Te escribo por lo de la página de reservas, ¿pudiste pensarlo? Si querés te armo una con sus fotos, así la ven funcionando antes de decidir.`;
     }
 
     // Sin presión, pero con la demo: si un día le interesa, ya sabe cómo queda.

@@ -16,7 +16,11 @@
 //   · Seguir       — los seguimientos del día 3 y del día 8. A los tres días del
 //                    último se cierran solos hasta febrero.
 //   · Contestaron  — los que respondieron, con los mensajes de cada paso
-//                    (el link, la llamada, el precio, los colegas).
+//                    (el link, la llamada, el precio, los colegas). El que
+//                    preguntó el precio sale de acá y vuelve en Seguir a los dos días.
+//
+// Arriba, el buscador encuentra a cualquiera y carga uno nuevo pegando el link
+// de Instagram: le escribís hoy, fuera de la cola.
 //
 // Los mensajes salen desde el WhatsApp Business de Galu. El contador de chats
 // nuevos del mes avisa antes de llegar al límite de WhatsApp.
@@ -41,12 +45,16 @@ import {
 } from "@/lib/turnos";
 import { linkWhatsappDirecto, type DestinoWhatsapp } from "@/lib/odontologia-mensajes";
 import { Tarjeta, Boton, Vacio, Pestanias } from "@/components/prospeccion/celular";
+import { BuscarOCargar } from "@/components/prospeccion/buscar-o-cargar";
+import {
+    cambiosAlPasarPrecio, seguimientoPrecio, precioParaCerrar, esperaPorPrecio, camposAltaRapida, type AltaRapida,
+} from "@/lib/celular-prospeccion";
 
 type Pestania = "hoy" | "seguir" | "contestaron" | "traer";
 
 const SISTEMA = "odontologia" as const;
 const SIN_CONTACTAR = ["sin_calificar", "calificado"];
-const EN_CURSO = ["enviado", "fu1", "fu2"];
+const EN_CURSO = ["enviado", "fu1", "fu2", "revision_enviada"];
 const TANDA_ESCANEO = 8;
 /** Días después del día 8 en que se cierra solo si no contestó. */
 const DIAS_PARA_CERRAR = 3;
@@ -90,7 +98,8 @@ export default function TurnosPage() {
     const cerradosAuto = useRef(false);
 
     const [destino, setDestinoState] = useState<DestinoWhatsapp>("business");
-    const [buscarContesto, setBuscarContesto] = useState("");
+    /** El que buscaste o cargaste para escribirle hoy, fuera de la cola. */
+    const [foco, setFoco] = useState<string | null>(null);
 
     useEffect(() => {
         const android = /android/i.test(navigator.userAgent);
@@ -196,6 +205,10 @@ export default function TurnosPage() {
         [turnos]
     );
 
+    const seguimientosPrecio = useMemo(
+        () => turnos.map((p) => ({ p, s: seguimientoPrecio(p) })).filter((x) => x.s),
+        [turnos]
+    );
     const enCurso = useMemo(() => turnos.filter((p) => EN_CURSO.includes(p.estado)), [turnos]);
     const contestaron = useMemo(
         () =>
@@ -205,24 +218,6 @@ export default function TurnosPage() {
                 .sort((a, b) => (b.fecha_respuesta || "").localeCompare(a.fecha_respuesta || "") || (b.updated_at || "").localeCompare(a.updated_at || "")),
         [turnos]
     );
-    /** A los que se les escribió y todavía no contestaron (también los cerrados: a veces contestan tarde). */
-    const esperando = useMemo(
-        () => turnos.filter((p) => EN_CURSO.includes(p.estado) || p.estado === "sin_respuesta"),
-        [turnos]
-    );
-    const encontrados = useMemo(() => {
-        const q = buscarContesto.trim().toLowerCase();
-        if (!q) return [];
-        const digitos = q.replace(/\D/g, "");
-        return esperando
-            .filter((p) => {
-                const texto = `${p.negocio} ${p.contacto_nombre} ${nombreDesdeNegocio(p.negocio)} ${p.instagram_url}`.toLowerCase();
-                if (texto.includes(q)) return true;
-                // Un número pegado desde WhatsApp ("+54 9 381 555-1234"): alcanza con los últimos dígitos.
-                return digitos.length >= 4 && (p.telefono_wa || "").replace(/\D/g, "").includes(digitos.slice(-8));
-            })
-            .slice(0, 8);
-    }, [buscarContesto, esperando]);
     const fundadores = turnos.filter((p) => p.estado === "cliente").length;
 
     // El día 8 fue el último mensaje: a los tres días sin respuesta se cierra solo.
@@ -230,11 +225,11 @@ export default function TurnosPage() {
         if (cargando || cerradosAuto.current) return;
         cerradosAuto.current = true;
         const vencidos = turnos.filter(
-            (p) => p.estado === "fu2" && p.fecha_fu2 && diasDesde(p.fecha_fu2) >= DIAS_PARA_CERRAR
+            (p) => (p.estado === "fu2" && p.fecha_fu2 && diasDesde(p.fecha_fu2) >= DIAS_PARA_CERRAR) || precioParaCerrar(p)
         );
         if (vencidos.length === 0) return;
         vencidos.forEach((p) => guardar(p, { estado: "sin_respuesta" }));
-        toast.info(`${vencidos.length} sin respuesta después del día 8: se cerraron hasta febrero`);
+        toast.info(`${vencidos.length} sin respuesta después del último mensaje: se cerraron hasta febrero`);
     }, [cargando, turnos, guardar]);
 
     // ─── Escaneo automático ──────────────────────────────────
@@ -430,14 +425,48 @@ export default function TurnosPage() {
             guardar(p, { estado: "fu2", fecha_fu2: hoyISO() });
         } else if (paso === "no_interesa") {
             guardar(p, { estado: "descartado", motivo_descarte: "Dijo que no" });
+        } else if (paso === "precio") {
+            guardar(p, cambiosAlPasarPrecio(p));
+            toast.success(`${nombreCorto(p.negocio)}: en dos días te aparece en Seguir para preguntarle si lo pensó`);
+        } else if (paso === "fu_precio") {
+            guardar(p, { fecha_revision_fu1: hoyISO() });
         }
     };
 
     const contesto = (p: Prospecto) => {
-        guardar(p, { estado: "respondio", fecha_respuesta: hoyISO() });
-        setBuscarContesto("");
+        if (p.estado !== "respondio") guardar(p, { estado: "respondio", fecha_respuesta: hoyISO() });
         setPestania("contestaron");
         toast.success(`${nombreCorto(p.negocio)} contestó: elegí qué le respondés`);
+    };
+
+    /** Le escribís hoy aunque no le toque: va arriba de todo en "Hoy". */
+    const escribirHoy = (p: Prospecto) => {
+        if (!SIN_CONTACTAR.includes(p.estado)) guardar(p, { estado: "calificado", motivo_descarte: "" });
+        setFoco(p.id);
+        setPestania("hoy");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+
+    const cargarNuevo = async (a: AltaRapida) => {
+        try {
+            const creado = await prospectosStore.create(
+                {
+                    ...camposAltaRapida(a),
+                    sistema: SISTEMA,
+                    ciudad: a.ciudad.trim() || "San Miguel de Tucumán",
+                    // Lo viste vos: cuenta como revisado, igual que "Cargar uno a mano".
+                    escaneo: { ...ESCANEO_VACIO, sarvo: { ...ESCANEO_SARVO_VACIO, escaneado_at: new Date().toISOString() } },
+                },
+                turnos
+            );
+            setUniverso((prev) => [creado, ...prev]);
+            toast.success(`${nombreCorto(creado.negocio)} cargado: está arriba de todo en "Hoy"`);
+            escribirHoy(creado);
+            return creado;
+        } catch (e) {
+            toast.error(mensajeError(e));
+            return null;
+        }
     };
 
     const deshacerEnvio = (p: Prospecto) =>
@@ -487,7 +516,9 @@ export default function TurnosPage() {
         toast.success(`${lista.length} de ${rubro.label} fuera de la cola`);
     };
 
-    const visibles = verTodos ? colaFiltrada : colaFiltrada.slice(0, Math.max(restantesHoy, 3));
+    const enFoco = turnos.find((p) => p.id === foco && !yaContactado(p));
+    const colaVisible = enFoco ? colaFiltrada.filter((p) => p.id !== enFoco.id) : colaFiltrada;
+    const visibles = verTodos ? colaVisible : colaVisible.slice(0, Math.max(restantesHoy, 3));
 
     // ─── Pantalla ────────────────────────────────────────────
 
@@ -541,12 +572,21 @@ export default function TurnosPage() {
                 ))}
             </div>
 
+            <BuscarOCargar
+                prospectos={turnos}
+                que="negocio"
+                onEscribirHoy={escribirHoy}
+                onContesto={contesto}
+                onAbrir={() => setPestania("contestaron")}
+                onCargar={cargarNuevo}
+            />
+
             <Pestanias
                 valor={pestania}
                 onCambio={setPestania}
                 opciones={[
                     { id: "hoy", label: "Hoy", cant: cola.length, icon: CalendarCheck },
-                    { id: "seguir", label: "Seguir", cant: seguimientos.length, icon: Clock },
+                    { id: "seguir", label: "Seguir", cant: seguimientos.length + seguimientosPrecio.length, icon: Clock },
                     { id: "contestaron", label: "Contestaron", cant: contestaron.length, icon: Reply },
                     { id: "traer", label: "Traer", icon: Search },
                 ]}
@@ -609,7 +649,26 @@ export default function TurnosPage() {
                             ? `Te quedan ${restantesHoy} de los ${CUOTA_DIARIA} de hoy. Antes de mandar: revisá la primera línea y, si le armaste la página, pegá el link.`
                             : "Ya hiciste los 12 de hoy. Los que siguen son para mañana."}
                     </p>
-                    {colaFiltrada.length === 0 && <Vacio texto='No hay negocios listos. Traé un rubro desde "Traer".' />}
+                    {enFoco && (
+                        <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-[11px]">
+                                <span className="font-bold text-emerald-300">Le escribís hoy, aunque no le toque</span>
+                                <button onClick={() => setFoco(null)} className="text-muted-foreground">Sacar</button>
+                            </div>
+                            <TarjetaTurno
+                                p={enFoco}
+                                onGuardar={(c) => guardar(enFoco, c)}
+                                onEnviar={(paso, canal, texto) => enviar(enFoco, paso, canal, texto)}
+                                onDescartar={(motivo) => {
+                                    guardar(enFoco, { estado: "descartado", motivo_descarte: motivo });
+                                    setFoco(null);
+                                }}
+                                onEscanear={() => escanear([enFoco])}
+                                ocupado={!!escaneo}
+                            />
+                        </div>
+                    )}
+                    {colaFiltrada.length === 0 && !enFoco && <Vacio texto='No hay negocios listos. Traé un rubro desde "Traer".' />}
                     {visibles.map((p) => (
                         <TarjetaTurno
                             key={p.id}
@@ -621,9 +680,9 @@ export default function TurnosPage() {
                             ocupado={!!escaneo}
                         />
                     ))}
-                    {!verTodos && colaFiltrada.length > visibles.length && (
+                    {!verTodos && colaVisible.length > visibles.length && (
                         <button onClick={() => setVerTodos(true)} className="w-full text-xs text-muted-foreground py-2">
-                            Ver los {colaFiltrada.length - visibles.length} que siguen
+                            Ver los {colaVisible.length - visibles.length} que siguen
                         </button>
                     )}
                     {filtroValido !== "todos" && colaFiltrada.length > 0 && (
@@ -638,7 +697,27 @@ export default function TurnosPage() {
                         Día 3: un recurso que le sirve aunque no te compre. Día 8: el cierre. Si alguien contestó, buscalo
                         en &ldquo;Contestaron&rdquo; o tocá &ldquo;Contestó&rdquo; acá.
                     </p>
-                    {seguimientos.length === 0 && <Vacio texto="No hay seguimientos que toquen hoy." />}
+                    {seguimientos.length === 0 && seguimientosPrecio.length === 0 && <Vacio texto="No hay seguimientos que toquen hoy." />}
+                    {seguimientosPrecio.map(({ p, s }) => {
+                        const canal: CanalTurnos = p.canal === "instagram" ? "instagram" : canalTurnos(p);
+                        const texto = generarMensajeTurnos("fu_precio", p, canal);
+                        return (
+                            <Tarjeta key={p.id} p={p}>
+                                <p className="text-[11px] text-amber-200/90">
+                                    Preguntó el precio el {p.fecha_revision!.split("-").reverse().slice(0, 2).join("/")} · hace {s!.dias} días
+                                </p>
+                                <VerMensaje texto={texto} />
+                                <div className="grid grid-cols-2 gap-2">
+                                    <Boton onClick={() => enviar(p, "fu_precio", canal, texto)} tono={canal === "whatsapp" ? "business" : "instagram"} icon={canal === "whatsapp" ? MessageCircle : Instagram}>
+                                        Enviar
+                                    </Boton>
+                                    <Boton onClick={() => contesto(p)} tono="ok" icon={Reply}>
+                                        Contestó
+                                    </Boton>
+                                </div>
+                            </Tarjeta>
+                        );
+                    })}
                     {seguimientos.map(({ p, accion }) => {
                         const paso = accion!.paso as "fu1" | "fu2";
                         const canal: CanalTurnos = p.canal === "instagram" ? "instagram" : canalTurnos(p);
@@ -669,7 +748,7 @@ export default function TurnosPage() {
                                 {enCurso.map((p) => (
                                     <div key={p.id} className="flex items-center justify-between gap-2">
                                         <span className="text-xs text-foreground [overflow-wrap:anywhere]">
-                                            {nombreCorto(p.negocio)} · {p.estado === "enviado" ? "mensaje 1" : p.estado === "fu1" ? "día 3" : "día 8"}
+                                            {nombreCorto(p.negocio)} · {esperaPorPrecio(p) ? "le pasaste el precio" : p.estado === "enviado" ? "mensaje 1" : p.estado === "fu1" ? "día 3" : "día 8"}
                                         </span>
                                         <button onClick={() => contesto(p)} className="shrink-0 text-[11px] font-bold text-emerald-300">
                                             Contestó
@@ -685,34 +764,6 @@ export default function TurnosPage() {
                     <p className="text-[11px] text-muted-foreground leading-relaxed">
                         Contestales en menos de una hora. Cada botón abre el chat con el mensaje de ese paso.
                     </p>
-                    <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 space-y-2">
-                        <label className="block space-y-1">
-                            <span className="text-[11px] font-bold text-emerald-200">Te contestó alguien? Buscalo acá</span>
-                            <input
-                                value={buscarContesto}
-                                onChange={(e) => setBuscarContesto(e.target.value)}
-                                placeholder="Nombre, negocio o número"
-                                className="w-full px-3 py-2.5 rounded-lg bg-background border border-border text-sm text-foreground"
-                            />
-                        </label>
-                        {buscarContesto.trim() && encontrados.length === 0 && (
-                            <p className="text-[11px] text-muted-foreground">No hay nadie esperando respuesta con ese nombre o número.</p>
-                        )}
-                        {encontrados.map((p) => (
-                            <div key={p.id} className="flex items-center justify-between gap-2">
-                                <span className="text-xs text-foreground [overflow-wrap:anywhere]">
-                                    {nombreCorto(p.negocio)}
-                                    <span className="text-muted-foreground">
-                                        {" · "}
-                                        {p.estado === "enviado" ? "mensaje 1" : p.estado === "fu1" ? "día 3" : p.estado === "fu2" ? "día 8" : "cerrado"}
-                                    </span>
-                                </span>
-                                <button onClick={() => contesto(p)} className="shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold border border-emerald-500/40 bg-emerald-500/15 text-emerald-300">
-                                    Contestó
-                                </button>
-                            </div>
-                        ))}
-                    </div>
                     {contestaron.length === 0 && <Vacio texto="Todavía no contestó nadie." />}
                     {contestaron.map((p) => (
                         <TarjetaContesto key={p.id} p={p} onEnviar={(paso, texto) => enviar(p, paso, canalTurnos(p), texto)} onFundador={() => fundador(p)} />
