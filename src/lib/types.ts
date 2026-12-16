@@ -1019,6 +1019,22 @@ export interface EscaneoProspecto {
     sarvo?: EscaneoSarvo;
     /** Solo en VivoMenu: lo que dice la ficha de Google. Ver vivomenu-mensajes.ts. */
     vivo?: EscaneoVivo;
+    /** Lo que dejó scripts/prospeccion/verificar-google.ts. */
+    google?: { verificado_at?: string; web?: string; precio?: number | null };
+    /** Qué contestó y cuándo volver a escribirle. Ver respuestas.ts. */
+    seguimiento?: SeguimientoRespuesta;
+}
+
+export type TipoRespuesta =
+    | "interesa" | "dueno" | "precio" | "recepcion" | "pensar" | "mas_adelante"
+    | "llamada" | "visita" | "carta" | "referido" | "retomar" | "otra";
+
+export interface SeguimientoRespuesta {
+    tipo: TipoRespuesta;
+    /** El día que vuelve a aparecer en Seguir (YYYY-MM-DD). */
+    fecha: string;
+    /** Lo que anotaste: qué dijo, por qué no siguió. */
+    motivo: string;
 }
 
 /**
@@ -1198,8 +1214,8 @@ export const ESTADO_PROSPECTO_LABELS: Record<EstadoProspecto, string> = {
     sin_respuesta: "Sin respuesta",
     respondio: "Respondió",
     acordado: "Acordado — espera trabajo",
-    // Galu: el análisis. Alojamientos y Sarvo: el precio (celular-prospeccion.ts).
-    revision_enviada: "Análisis / precio enviado",
+    // Galu: el análisis. Alojamientos, VivoMenu y Sarvo: ya se le respondió y tiene fecha para volver (respuestas.ts).
+    revision_enviada: "Análisis enviado / en conversación",
     reunion: "Reunión agendada",
     cliente: "Cliente",
 };

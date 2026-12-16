@@ -6,50 +6,36 @@
 //   · Buscar a cualquiera, esté como esté (sin contactar, esperando, contestó,
 //     cerrado), y cargar uno nuevo pegando el link que viste en Instagram o en
 //     una publicidad, para escribirle hoy sin esperar a que le toque.
-//   · "Preguntó el precio" ya no deja la tarjeta clavada en Contestaron: pasa a
-//     esperar su respuesta (estado revision_enviada, fecha_revision = el día que
-//     se le pasó el precio) y vuelve en Seguir a los dos días.
+//   · Qué contestó cada uno y cuándo volver a escribirle: en respuestas.ts.
 
 import type { Prospecto, EstadoProspecto } from "./types";
-import { diasDesde, telefonoAWhatsapp } from "./prospeccion";
+import { telefonoAWhatsapp } from "./prospeccion";
+import { enSeguimiento, fechaCorta, motivoNoSiguio, noSiguio, seguimientoDe, MOTIVO_DIJO_NO, TIPO_RESPUESTA_LABELS } from "./respuestas";
 import { hoyISO } from "./utils";
-
-/** A los cuántos días de pasarle el precio se le escribe de nuevo. */
-export const DIAS_SEGUIR_PRECIO = 2;
-/** A los cuántos días del seguimiento del precio, sin respuesta, se cierra. */
-export const DIAS_CERRAR_PRECIO = 4;
 
 const ddmm = (iso: string) => iso.split("-").reverse().slice(0, 2).join("/");
 
-/** Preguntó el precio, se lo pasaste y estás esperando que conteste. */
-export const esperaPorPrecio = (p: Prospecto) => p.estado === "revision_enviada";
-
-/** Lo que se guarda al mandarle el precio: sale de Contestaron y queda anotado cuándo. */
-export function cambiosAlPasarPrecio(p: Prospecto): Partial<Prospecto> {
-    const hoy = hoyISO();
-    const nota = `${ddmm(hoy)}: preguntó el precio`;
-    return {
-        estado: "revision_enviada",
-        fecha_revision: hoy,
-        fecha_revision_fu1: null,
-        notas: p.notas?.trim() ? `${p.notas.trim()}\n${nota}` : nota,
-    };
-}
-
-/** El seguimiento del precio que toca hoy, o null. */
-export function seguimientoPrecio(p: Prospecto, hoy = new Date()): { dias: number } | null {
-    if (!esperaPorPrecio(p) || !p.fecha_revision || p.fecha_revision_fu1) return null;
-    const dias = diasDesde(p.fecha_revision, hoy);
-    return dias >= DIAS_SEGUIR_PRECIO ? { dias } : null;
-}
-
-/** Ya se le hizo el seguimiento del precio y pasaron los días sin respuesta. */
-export function precioParaCerrar(p: Prospecto, hoy = new Date()): boolean {
-    return esperaPorPrecio(p) && !!p.fecha_revision_fu1 && diasDesde(p.fecha_revision_fu1, hoy) >= DIAS_CERRAR_PRECIO;
+/**
+ * Lo que volvió de la base, sin pisar un cambio más nuevo: si guardás el nombre y
+ * enseguida tocás una opción, la primera respuesta trae la fila vieja y la
+ * tarjeta reaparecería en Contestaron.
+ */
+export function conLoGuardado(enPantalla: Prospecto, guardado: Prospecto, cambios: Partial<Prospecto>): Prospecto {
+    const actual = enPantalla as unknown as Record<string, unknown>;
+    const salida = { ...guardado } as unknown as Record<string, unknown>;
+    for (const k of Object.keys(actual)) {
+        if (!(k in cambios) && !["updated_at", "score", "nivel_dato"].includes(k)) salida[k] = actual[k];
+    }
+    return salida as unknown as Prospecto;
 }
 
 /** Cómo está, en pocas palabras, para la lista del buscador. */
 export function estadoCorto(p: Prospecto): string {
+    if (p.sistema !== "galu" && enSeguimiento(p)) {
+        const s = seguimientoDe(p)!;
+        return `${TIPO_RESPUESTA_LABELS[s.tipo].toLowerCase()} · ${p.fecha_revision_fu1 ? "seguimiento enviado" : `volver el ${fechaCorta(s.fecha)}`}`;
+    }
+    if (noSiguio(p)) return `no siguió: ${motivoNoSiguio(p)}`;
     const e: Partial<Record<EstadoProspecto, string>> = {
         sin_calificar: "sin contactar",
         calificado: "sin contactar",
@@ -60,8 +46,8 @@ export function estadoCorto(p: Prospecto): string {
         sin_respuesta: "cerrado sin respuesta",
         respondio: "contestó",
         reunion: "contestó",
-        revision_enviada: p.fecha_revision ? `le pasaste el precio el ${ddmm(p.fecha_revision)}` : "le pasaste el precio",
-        descartado: p.motivo_descarte === "Dijo que no" ? "dijo que no" : "descartado",
+        revision_enviada: "análisis enviado",
+        descartado: p.motivo_descarte === MOTIVO_DIJO_NO ? "dijo que no" : "descartado",
         cliente: "cliente",
         acordado: "acordado",
     };

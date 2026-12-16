@@ -15,6 +15,7 @@
 // ============================================================
 
 import type { Prospecto } from "./types";
+import { OPCIONES_COMUNES, mensajeComun, type OpcionRespuesta, type TextosSistema } from "./respuestas";
 
 export const ALOJ_REMITENTE = "Gastón";
 export const ALOJ_CIUDAD = "Tucumán";
@@ -28,7 +29,7 @@ export const DEMO_ALOJAMIENTO = "https://galuweb.com/niebla-alta";
 /** Lo que se dice si preguntan el precio. A confirmar por Gastón. */
 export const PRECIO_PAGINA = "$290.000";
 
-export type PasoMensajeAloj = "primer_contacto" | "fu1" | "fu2" | "recepcion" | "pedir_datos" | "precio" | "fu_precio" | "no_interesa";
+export type PasoMensajeAloj = "primer_contacto" | "fu1" | "fu2" | "recepcion" | "pedir_datos" | "precio" | "no_interesa";
 
 export const PASO_ALOJ_LABELS: Record<PasoMensajeAloj, string> = {
     primer_contacto: "Primer mensaje",
@@ -37,7 +38,6 @@ export const PASO_ALOJ_LABELS: Record<PasoMensajeAloj, string> = {
     recepcion: "Contestó la recepción",
     pedir_datos: "Le interesa: demo y pedirle fotos",
     precio: "Preguntó el precio",
-    fu_precio: "Seguimiento del precio",
     no_interesa: "No le interesa",
 };
 
@@ -203,12 +203,11 @@ Para armar la tuya pasame unas fotos, las cabañas o habitaciones con lo que inc
     }
 
     if (paso === "precio") {
-        return `Es un solo pago de ${PRECIO_PAGINA}, la mitad para arrancar y la otra mitad cuando ya está andando. No hay comisión por reserva: lo que te paguen es todo tuyo.`;
-    }
+        // Muchos preguntan el precio de entrada, sin haber visto nada: va con la demo.
+        const demo = DEMO_ALOJAMIENTO ? `
 
-    // A los dos días de pasarle el precio, sin respuesta (celular-prospeccion.ts).
-    if (paso === "fu_precio") {
-        return `Hola${conNombre}! Cómo va? Te escribo por lo de la página de reservas, ¿pudiste pensarlo? Si querés te armo una con sus fotos, así la ven funcionando antes de decidir.`;
+Mirá cómo queda una de ejemplo: ${DEMO_ALOJAMIENTO}` : "";
+        return `Es un solo pago de ${PRECIO_PAGINA}, la mitad para arrancar y la otra mitad cuando ya está andando. No hay comisión por reserva: lo que te paguen es todo tuyo.${demo}`;
     }
 
     // Sin presión, pero con la demo: si un día le interesa, ya sabe cómo queda.
@@ -216,4 +215,29 @@ Para armar la tuya pasame unas fotos, las cabañas o habitaciones con lo que inc
         ? `Dale${conNombre}, gracias por responder! Si en algún momento les interesa, les dejo una de ejemplo de cómo quedan las páginas de reservas que armo: ${DEMO_ALOJAMIENTO}
 Buena temporada!`
         : `Dale${conNombre}, gracias igual por responder. Buena temporada!`;
+}
+
+// ─── Cuando contestan (respuestas.ts) ────────────────────────
+
+export const OPCIONES_ALOJ: OpcionRespuesta[] = [
+    { id: "interesa", label: "Le interesa: demo y pedirle fotos", dias: 2 },
+    { id: "precio", label: "Preguntó el precio: precio y demo", dias: 2 },
+    { id: "recepcion", label: "Contestó la recepción", dias: 3 },
+    ...OPCIONES_COMUNES,
+];
+
+export const TEXTOS_ALOJ: TextosSistema = {
+    que: "la página de reservas",
+    demo: DEMO_ALOJAMIENTO,
+    oferta: "Si querés te armo una con sus fotos, así la ven funcionando antes de decidir.",
+    fuInteresa: "Me faltan las fotos y los precios para armarles la página. Si te resulta más fácil, saco las fotos de su Instagram o de Google y después me corregís lo que haga falta.",
+};
+
+const PASO_DE_OPCION: Partial<Record<OpcionRespuesta["id"], PasoMensajeAloj>> = {
+    interesa: "pedir_datos", precio: "precio", recepcion: "recepcion", no_interesa: "no_interesa",
+};
+
+export function responderAloj(id: OpcionRespuesta["id"], p: Prospecto, fecha?: string): string {
+    const paso = PASO_DE_OPCION[id];
+    return paso ? generarMensajeAloj(paso, p) : mensajeComun(id, p, TEXTOS_ALOJ, fecha);
 }

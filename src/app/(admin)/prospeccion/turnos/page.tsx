@@ -15,9 +15,8 @@
 //                    y por WhatsApp o Instagram. Un toque y sale.
 //   · Seguir       — los seguimientos del día 3 y del día 8. A los tres días del
 //                    último se cierran solos hasta febrero.
-//   · Contestaron  — los que respondieron, con los mensajes de cada paso
-//                    (el link, la llamada, el precio, los colegas). El que
-//                    preguntó el precio sale de acá y vuelve en Seguir a los dos días.
+//   · Contestaron  — los que esperan que les respondas. Elegís qué te dijo, queda
+//                    guardado y vuelve en Seguir en su fecha (lib/respuestas.ts).
 //
 // Arriba, el buscador encuentra a cualquiera y carga uno nuevo pegando el link
 // de Instagram: le escribís hoy, fuera de la cola.
@@ -46,15 +45,18 @@ import {
 import { linkWhatsappDirecto, type DestinoWhatsapp } from "@/lib/odontologia-mensajes";
 import { Tarjeta, Boton, Vacio, Pestanias } from "@/components/prospeccion/celular";
 import { BuscarOCargar } from "@/components/prospeccion/buscar-o-cargar";
+import { camposAltaRapida, conLoGuardado, type AltaRapida } from "@/lib/celular-prospeccion";
 import {
-    cambiosAlPasarPrecio, seguimientoPrecio, precioParaCerrar, esperaPorPrecio, camposAltaRapida, type AltaRapida,
-} from "@/lib/celular-prospeccion";
+    TarjetaContesto, TarjetaSeguimiento, Agenda, NoSiguieron, SinContestar, registrarRespuesta, usePrecio, type Responder,
+} from "@/components/prospeccion/contestaron";
+import { cambiosContesto, cierreSeguimiento, esperaTuRespuesta, mensajeSeguimiento, tocaSeguimiento } from "@/lib/respuestas";
+import { OPCIONES_TURNOS, responderTurnos, textosTurnos } from "@/lib/turnos-respuestas";
 
 type Pestania = "hoy" | "seguir" | "contestaron" | "traer";
 
 const SISTEMA = "odontologia" as const;
 const SIN_CONTACTAR = ["sin_calificar", "calificado"];
-const EN_CURSO = ["enviado", "fu1", "fu2", "revision_enviada"];
+const EN_CURSO = ["enviado", "fu1", "fu2"];
 const TANDA_ESCANEO = 8;
 /** Días después del día 8 en que se cierra solo si no contestó. */
 const DIAS_PARA_CERRAR = 3;
@@ -96,6 +98,8 @@ export default function TurnosPage() {
     const [escaneo, setEscaneo] = useState<{ hechos: number; total: number } | null>(null);
     const [buscando, setBuscando] = useState<string | null>(null);
     const cerradosAuto = useRef(false);
+    /** Lo que se pasa cuando preguntan el precio: se carga una vez desde la tarjeta. */
+    const [precio, setPrecio] = usePrecio("turnos.precio");
 
     const [destino, setDestinoState] = useState<DestinoWhatsapp>("business");
     /** El que buscaste o cargaste para escribirle hoy, fuera de la cola. */
@@ -142,7 +146,7 @@ export default function TurnosPage() {
             setUniverso((prev) => prev.map((x) => (x.id === p.id ? { ...x, ...cambios } : x)));
             try {
                 const actualizado = await prospectosStore.update(p.id, cambios, p, turnos);
-                setUniverso((prev) => prev.map((x) => (x.id === p.id ? actualizado : x)));
+                setUniverso((prev) => prev.map((x) => (x.id === p.id ? conLoGuardado(x, actualizado, cambios) : x)));
                 return actualizado;
             } catch (e) {
                 setUniverso((prev) => prev.map((x) => (x.id === p.id ? p : x)));
@@ -205,15 +209,12 @@ export default function TurnosPage() {
         [turnos]
     );
 
-    const seguimientosPrecio = useMemo(
-        () => turnos.map((p) => ({ p, s: seguimientoPrecio(p) })).filter((x) => x.s),
-        [turnos]
-    );
+    const seguimientosRespuesta = useMemo(() => turnos.filter((p) => tocaSeguimiento(p)), [turnos]);
     const enCurso = useMemo(() => turnos.filter((p) => EN_CURSO.includes(p.estado)), [turnos]);
     const contestaron = useMemo(
         () =>
             turnos
-                .filter((p) => p.estado === "respondio" || p.estado === "reunion")
+                .filter(esperaTuRespuesta)
                 // El que acaba de contestar, arriba: es al que hay que responderle ya.
                 .sort((a, b) => (b.fecha_respuesta || "").localeCompare(a.fecha_respuesta || "") || (b.updated_at || "").localeCompare(a.updated_at || "")),
         [turnos]
@@ -224,11 +225,17 @@ export default function TurnosPage() {
     useEffect(() => {
         if (cargando || cerradosAuto.current) return;
         cerradosAuto.current = true;
-        const vencidos = turnos.filter(
-            (p) => (p.estado === "fu2" && p.fecha_fu2 && diasDesde(p.fecha_fu2) >= DIAS_PARA_CERRAR) || precioParaCerrar(p)
-        );
+        const vencidos = turnos
+            .map((p) => ({
+                p,
+                cambios:
+                    p.estado === "fu2" && p.fecha_fu2 && diasDesde(p.fecha_fu2) >= DIAS_PARA_CERRAR
+                        ? { estado: "sin_respuesta" as const }
+                        : cierreSeguimiento(p),
+            }))
+            .filter((x) => x.cambios);
         if (vencidos.length === 0) return;
-        vencidos.forEach((p) => guardar(p, { estado: "sin_respuesta" }));
+        vencidos.forEach(({ p, cambios }) => guardar(p, cambios!));
         toast.info(`${vencidos.length} sin respuesta después del último mensaje: se cerraron hasta febrero`);
     }, [cargando, turnos, guardar]);
 
@@ -423,20 +430,19 @@ export default function TurnosPage() {
             guardar(p, { estado: "fu1", fecha_fu1: hoyISO() });
         } else if (paso === "fu2") {
             guardar(p, { estado: "fu2", fecha_fu2: hoyISO() });
-        } else if (paso === "no_interesa") {
-            guardar(p, { estado: "descartado", motivo_descarte: "Dijo que no" });
-        } else if (paso === "precio") {
-            guardar(p, cambiosAlPasarPrecio(p));
-            toast.success(`${nombreCorto(p.negocio)}: en dos días te aparece en Seguir para preguntarle si lo pensó`);
-        } else if (paso === "fu_precio") {
-            guardar(p, { fecha_revision_fu1: hoyISO() });
         }
     };
 
+    /** Qué te dijo: se guarda siempre, y la tarjeta sale de Contestaron aunque no mandes nada. */
+    const responder: Responder = (p, cambios, texto, aviso) => {
+        if (texto) abrir(p, texto, canalTurnos(p));
+        registrarRespuesta(guardar, p, cambios, aviso);
+    };
+
     const contesto = (p: Prospecto) => {
-        if (p.estado !== "respondio") guardar(p, { estado: "respondio", fecha_respuesta: hoyISO() });
+        if (p.estado !== "respondio") guardar(p, cambiosContesto());
         setPestania("contestaron");
-        toast.success(`${nombreCorto(p.negocio)} contestó: elegí qué le respondés`);
+        toast.success(`${nombreCorto(p.negocio)} contestó: elegí qué te dijo`);
     };
 
     /** Le escribís hoy aunque no le toque: va arriba de todo en "Hoy". */
@@ -586,7 +592,7 @@ export default function TurnosPage() {
                 onCambio={setPestania}
                 opciones={[
                     { id: "hoy", label: "Hoy", cant: cola.length, icon: CalendarCheck },
-                    { id: "seguir", label: "Seguir", cant: seguimientos.length + seguimientosPrecio.length, icon: Clock },
+                    { id: "seguir", label: "Seguir", cant: seguimientos.length + seguimientosRespuesta.length, icon: Clock },
                     { id: "contestaron", label: "Contestaron", cant: contestaron.length, icon: Reply },
                     { id: "traer", label: "Traer", icon: Search },
                 ]}
@@ -694,28 +700,22 @@ export default function TurnosPage() {
             ) : pestania === "seguir" ? (
                 <section className="space-y-3">
                     <p className="text-[11px] text-muted-foreground leading-relaxed">
-                        Día 3: un recurso que le sirve aunque no te compre. Día 8: el cierre. Si alguien contestó, buscalo
+                        Día 3: un recurso que le sirve aunque no te compre. Día 8: el cierre. Y los que ya te contestaron, en la fecha que quedó anotada. Si alguien contestó, buscalo
                         en &ldquo;Contestaron&rdquo; o tocá &ldquo;Contestó&rdquo; acá.
                     </p>
-                    {seguimientos.length === 0 && seguimientosPrecio.length === 0 && <Vacio texto="No hay seguimientos que toquen hoy." />}
-                    {seguimientosPrecio.map(({ p, s }) => {
-                        const canal: CanalTurnos = p.canal === "instagram" ? "instagram" : canalTurnos(p);
-                        const texto = generarMensajeTurnos("fu_precio", p, canal);
+                    {seguimientos.length === 0 && seguimientosRespuesta.length === 0 && <Vacio texto="No hay seguimientos que toquen hoy." />}
+                    {seguimientosRespuesta.map((p) => {
+                        const texto = mensajeSeguimiento(p, textosTurnos(p));
                         return (
-                            <Tarjeta key={p.id} p={p}>
-                                <p className="text-[11px] text-amber-200/90">
-                                    Preguntó el precio el {p.fecha_revision!.split("-").reverse().slice(0, 2).join("/")} · hace {s!.dias} días
-                                </p>
-                                <VerMensaje texto={texto} />
-                                <div className="grid grid-cols-2 gap-2">
-                                    <Boton onClick={() => enviar(p, "fu_precio", canal, texto)} tono={canal === "whatsapp" ? "business" : "instagram"} icon={canal === "whatsapp" ? MessageCircle : Instagram}>
-                                        Enviar
-                                    </Boton>
-                                    <Boton onClick={() => contesto(p)} tono="ok" icon={Reply}>
-                                        Contestó
-                                    </Boton>
-                                </div>
-                            </Tarjeta>
+                            <TarjetaSeguimiento
+                                key={p.id}
+                                p={p}
+                                texto={texto}
+                                mensaje={(id, x, fecha) => responderTurnos(id, x, fecha, precio)}
+                                onEnviar={() => responder(p, { fecha_revision_fu1: hoyISO() }, texto, "seguimiento enviado")}
+                                onContesto={() => contesto(p)}
+                                onResponder={responder}
+                            />
                         );
                     })}
                     {seguimientos.map(({ p, accion }) => {
@@ -739,6 +739,7 @@ export default function TurnosPage() {
                             </Tarjeta>
                         );
                     })}
+                    <Agenda prospectos={turnos} onContesto={contesto} />
                     {enCurso.length > 0 && (
                         <details className="rounded-xl border border-border bg-card/40 p-3">
                             <summary className="text-xs text-muted-foreground cursor-pointer">
@@ -748,7 +749,7 @@ export default function TurnosPage() {
                                 {enCurso.map((p) => (
                                     <div key={p.id} className="flex items-center justify-between gap-2">
                                         <span className="text-xs text-foreground [overflow-wrap:anywhere]">
-                                            {nombreCorto(p.negocio)} · {esperaPorPrecio(p) ? "le pasaste el precio" : p.estado === "enviado" ? "mensaje 1" : p.estado === "fu1" ? "día 3" : "día 8"}
+                                            {nombreCorto(p.negocio)} · {p.estado === "enviado" ? "mensaje 1" : p.estado === "fu1" ? "día 3" : "día 8"}
                                         </span>
                                         <button onClick={() => contesto(p)} className="shrink-0 text-[11px] font-bold text-emerald-300">
                                             Contestó
@@ -762,12 +763,29 @@ export default function TurnosPage() {
             ) : pestania === "contestaron" ? (
                 <section className="space-y-3">
                     <p className="text-[11px] text-muted-foreground leading-relaxed">
-                        Contestales en menos de una hora. Cada botón abre el chat con el mensaje de ese paso.
+                        Contestales en menos de una hora. Al elegir qué te dijo queda guardado, se abre el chat con la respuesta y pasa a Seguir.
                     </p>
-                    {contestaron.length === 0 && <Vacio texto="Todavía no contestó nadie." />}
+                    {contestaron.length === 0 && <SinContestar />}
                     {contestaron.map((p) => (
-                        <TarjetaContesto key={p.id} p={p} onEnviar={(paso, texto) => enviar(p, paso, canalTurnos(p), texto)} onFundador={() => fundador(p)} />
+                        <TarjetaContesto
+                            key={p.id}
+                            p={p}
+                            opciones={OPCIONES_TURNOS}
+                            mensaje={(id, x, fecha) => responderTurnos(id, x, fecha, precio)}
+                            precio={precio}
+                            onPrecio={setPrecio}
+                            labelCliente="Pasó a fundador"
+                            onResponder={responder}
+                            onGuardar={(x) => guardar(p, x)}
+                            onCliente={() => fundador(p)}
+                        >
+                            <p className="text-[10px] text-muted-foreground leading-relaxed">
+                                {SEGMENTO_LABELS[segmentoDe(p)]}. En la llamada: tres preguntas, su página con sus datos, la oferta entera, y el
+                                link puesto en ese momento en su mensaje de ausencia, su bio y su Maps.
+                            </p>
+                        </TarjetaContesto>
                     ))}
+                    <NoSiguieron prospectos={turnos} onContesto={contesto} />
                 </section>
             ) : (
                 <SeccionTraer
@@ -955,31 +973,6 @@ function TarjetaTurno({
                     No califica
                 </Boton>
             </div>
-        </Tarjeta>
-    );
-}
-
-function TarjetaContesto({ p, onEnviar, onFundador }: { p: Prospecto; onEnviar: (paso: PasoTurnos, texto: string) => void; onFundador: () => void }) {
-    const pasos: PasoTurnos[] = ["link", "llamada", "precio", "referido", "no_interesa"];
-    return (
-        <Tarjeta p={p}>
-            <p className="text-[11px] text-muted-foreground">
-                Contestó {p.fecha_respuesta ? `el ${p.fecha_respuesta.split("-").reverse().slice(0, 2).join("/")}` : ""} · {SEGMENTO_LABELS[segmentoDe(p)]}
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-                {pasos.map((paso) => (
-                    <Boton key={paso} onClick={() => onEnviar(paso, generarMensajeTurnos(paso, p))} tono={paso === "no_interesa" ? "neutro" : "personal"}>
-                        <span className="text-[11px]">{PASO_TURNOS_LABELS[paso]}</span>
-                    </Boton>
-                ))}
-                <Boton onClick={onFundador} tono="ok" icon={UserPlus}>
-                    <span className="text-[11px]">Pasó a fundador</span>
-                </Boton>
-            </div>
-            <p className="text-[10px] text-muted-foreground leading-relaxed">
-                En la llamada: tres preguntas, su página con sus datos, la oferta entera, y el link puesto en ese momento en su
-                mensaje de ausencia, su bio y su Maps.
-            </p>
         </Tarjeta>
     );
 }

@@ -19,6 +19,7 @@
 
 import type { Prospecto, EscaneoVivo } from "./types";
 import { diasDesde } from "./prospeccion";
+import { OPCIONES_COMUNES, mensajeComun, type OpcionRespuesta, type TextosSistema } from "./respuestas";
 
 /** Un solo lugar para cambiar quién firma los mensajes. */
 export const VIVOMENU_REMITENTE = "Gastón";
@@ -320,4 +321,39 @@ export function avisoDiaVivoMenu(hoy: Date = new Date()): string | null {
         return "Domingo: tampoco es día de envío. Responder conversaciones abiertas está bien; iniciar en frío, no.";
     }
     return null;
+}
+
+// ─── Cuando contestan (respuestas.ts) ────────────────────────
+
+export const OPCIONES_VIVOMENU: OpcionRespuesta[] = [
+    { id: "dueno", label: "Contestó el dueño", dias: 2 },
+    { id: "interesa", label: "Le interesa: pedirle la foto de la carta", dias: 2 },
+    { id: "precio", label: "Preguntó el precio: precio y demo", dias: 2 },
+    { id: "recepcion", label: "Contestó un empleado", dias: 3 },
+    { id: "visita", label: "Proponer la visita", dias: 2 },
+    ...OPCIONES_COMUNES,
+];
+
+/** El ejemplo que se manda: su carta si ya está armada, si no la de muestra. */
+export const textosVivoMenu = (p: Prospecto): TextosSistema => ({
+    que: "el menú online",
+    demo: p.revision_url.trim() || DEMO_VIVOMENU,
+    oferta: "Si me pasás una foto del menú te armo el tuyo gratis, así lo ves funcionando antes de decidir.",
+    fuInteresa: "Me falta la foto del menú con los precios para armarte el tuyo. Si ya lo tenés en Instagram, decime y lo saco de ahí.",
+});
+
+const PASO_DE_OPCION: Partial<Record<OpcionRespuesta["id"], PasoMensajeVivoMenu>> = {
+    dueno: "rama_dueno", interesa: "interes_tibio", recepcion: "rama_empleado", visita: "compromiso_visita", no_interesa: "no_interesa",
+};
+
+/** `precio` es lo que Gastón cargó en la pantalla, tal cual: "$15.000 por mes". */
+export function responderVivoMenu(id: OpcionRespuesta["id"], p: Prospecto, fecha?: string, precio = ""): string {
+    const t = textosVivoMenu(p);
+    if (id === "precio") {
+        return `La instalación es gratis y lo probás 15 días con tus pedidos. Si te sirve, después son ${precio || "[precio]"}. No hay comisión por pedido.
+
+Mirá cómo queda, armá un pedido como si fueras un cliente: ${t.demo}`;
+    }
+    const paso = PASO_DE_OPCION[id];
+    return paso ? generarMensajeVivoMenu(paso, p) : mensajeComun(id, p, t, fecha);
 }

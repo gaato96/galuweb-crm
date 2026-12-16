@@ -12,7 +12,8 @@
 //                    cerró): no hay que escanear ni completar nada. Un toque
 //                    abre WhatsApp con el mensaje y lo marca como enviado.
 //   · Seguir       — el día 3 y el día 8. A los tres días del último se cierra.
-//   · Contestaron  — los que respondieron, con el mensaje de cada paso.
+//   · Contestaron  — los que esperan que les respondas. Elegís qué te dijo, queda
+//                    guardado y vuelve en Seguir en su fecha (lib/respuestas.ts).
 //
 // La cola sale de los listados de VivoMenu salvo "Fuera del público" y
 // "Revisar rubro", y se ordena por lo que dice Google de cada local (hace
@@ -30,13 +31,17 @@ import type { Prospecto, ListaProspeccion } from "@/lib/types";
 import { proximaAccion, diasDesde } from "@/lib/prospeccion";
 import {
     generarMensajeVivoMenu, canalVivo, vivoDe, prioridadVivo, detectarCadenas, calcularRampaVivoMenu, avisoDiaVivoMenu, enPedidosYa,
-    PASO_VIVOMENU_LABELS, type PasoMensajeVivoMenu, type CanalVivo,
+    PASO_VIVOMENU_LABELS, OPCIONES_VIVOMENU, responderVivoMenu, textosVivoMenu, type PasoMensajeVivoMenu, type CanalVivo,
 } from "@/lib/vivomenu-mensajes";
 import { linkWhatsapp, type AppWhatsapp } from "@/lib/odontologia-mensajes";
 import { nombreCorto } from "@/lib/turnos";
 import { Tarjeta, Boton, Vacio, Pestanias } from "@/components/prospeccion/celular";
 import { BuscarOCargar } from "@/components/prospeccion/buscar-o-cargar";
-import { camposAltaRapida, type AltaRapida } from "@/lib/celular-prospeccion";
+import { camposAltaRapida, conLoGuardado, type AltaRapida } from "@/lib/celular-prospeccion";
+import {
+    TarjetaContesto, TarjetaSeguimiento, Agenda, NoSiguieron, SinContestar, registrarRespuesta, usePrecio, type Responder,
+} from "@/components/prospeccion/contestaron";
+import { cambiosSeguimiento, cambiosContesto, cierreSeguimiento, esperaTuRespuesta, mensajeSeguimiento, sumarDias, tocaSeguimiento } from "@/lib/respuestas";
 
 type Pestania = "hoy" | "seguir" | "contestaron";
 
@@ -65,6 +70,8 @@ export default function VivoMenuLocalesPage() {
     const [foco, setFoco] = useState<string | null>(null);
     const autoEscaneado = useRef(false);
     const cerradosAuto = useRef(false);
+    /** Lo que se pasa cuando preguntan el precio: se carga una vez desde la tarjeta. */
+    const [precio, setPrecio] = usePrecio("vivomenu.precio");
 
     useEffect(() => {
         setEsAndroid(/android/i.test(navigator.userAgent));
@@ -105,7 +112,7 @@ export default function VivoMenuLocalesPage() {
             setUniverso((prev) => prev.map((x) => (x.id === p.id ? { ...x, ...cambios } : x)));
             try {
                 const actualizado = await prospectosStore.update(p.id, cambios, p, locales);
-                setUniverso((prev) => prev.map((x) => (x.id === p.id ? actualizado : x)));
+                setUniverso((prev) => prev.map((x) => (x.id === p.id ? conLoGuardado(x, actualizado, cambios) : x)));
                 return actualizado;
             } catch (e) {
                 setUniverso((prev) => prev.map((x) => (x.id === p.id ? p : x)));
@@ -162,8 +169,9 @@ export default function VivoMenuLocalesPage() {
                 .filter((x) => x.accion?.vencido && (x.accion.paso === "fu1" || x.accion.paso === "fu2")),
         [locales]
     );
+    const seguimientosRespuesta = useMemo(() => locales.filter((p) => tocaSeguimiento(p)), [locales]);
     const enCurso = useMemo(() => locales.filter((p) => EN_CURSO.includes(p.estado)), [locales]);
-    const contestaron = useMemo(() => locales.filter((p) => p.estado === "respondio" || p.estado === "reunion"), [locales]);
+    const contestaron = useMemo(() => locales.filter(esperaTuRespuesta), [locales]);
     const clientes = locales.filter((p) => p.estado === "cliente").length;
 
     // ─── Lectura automática de la ficha de Google ─────────────
@@ -220,10 +228,18 @@ export default function VivoMenuLocalesPage() {
     useEffect(() => {
         if (cargando || cerradosAuto.current) return;
         cerradosAuto.current = true;
-        const vencidos = locales.filter((p) => p.estado === "fu2" && p.fecha_fu2 && diasDesde(p.fecha_fu2) >= DIAS_PARA_CERRAR);
+        const vencidos = locales
+            .map((p) => ({
+                p,
+                cambios:
+                    p.estado === "fu2" && p.fecha_fu2 && diasDesde(p.fecha_fu2) >= DIAS_PARA_CERRAR
+                        ? { estado: "sin_respuesta" as const }
+                        : cierreSeguimiento(p),
+            }))
+            .filter((x) => x.cambios);
         if (vencidos.length === 0) return;
-        vencidos.forEach((p) => guardar(p, { estado: "sin_respuesta" }));
-        toast.info(`${vencidos.length} sin respuesta después del día 8: cerrados`);
+        vencidos.forEach(({ p, cambios }) => guardar(p, cambios!));
+        toast.info(`${vencidos.length} sin respuesta después del último mensaje: cerrados`);
     }, [cargando, locales, guardar]);
 
     // ─── Mandar ──────────────────────────────────────────────
@@ -247,14 +263,18 @@ export default function VivoMenuLocalesPage() {
         if (paso === "primer_contacto") guardar(p, { estado: "enviado", fecha_envio: hoyISO(), mensaje_enviado: texto, canal });
         else if (paso === "fu1") guardar(p, { estado: "fu1", fecha_fu1: hoyISO() });
         else if (paso === "fu2") guardar(p, { estado: "fu2", fecha_fu2: hoyISO() });
-        else if (paso === "no_interesa") guardar(p, { estado: "descartado", motivo_descarte: "Dijo que no" });
-        else if (paso === "compromiso_visita") guardar(p, { estado: "reunion" });
+    };
+
+    /** Qué te dijo: se guarda siempre, y la tarjeta sale de Contestaron aunque no mandes nada. */
+    const responder: Responder = (p, cambios, texto, aviso) => {
+        if (texto) abrir(p, texto, canalVivo(p));
+        registrarRespuesta(guardar, p, cambios, aviso);
     };
 
     const contesto = (p: Prospecto) => {
-        if (p.estado !== "respondio") guardar(p, { estado: "respondio", fecha_respuesta: hoyISO() });
+        if (p.estado !== "respondio") guardar(p, cambiosContesto());
         setPestania("contestaron");
-        toast.success(`${nombreCorto(p.negocio)} contestó: poné su nombre y elegí qué le respondés`);
+        toast.success(`${nombreCorto(p.negocio)} contestó: elegí qué te dijo`);
     };
 
     /** Le escribís hoy aunque no le toque: va arriba de todo en "Hoy". */
@@ -339,7 +359,7 @@ export default function VivoMenuLocalesPage() {
                 onCambio={setPestania}
                 opciones={[
                     { id: "hoy", label: "Hoy", cant: Math.min(listos.length, restantesHoy), icon: MessageCircle },
-                    { id: "seguir", label: "Seguir", cant: seguimientos.length, icon: Clock },
+                    { id: "seguir", label: "Seguir", cant: seguimientos.length + seguimientosRespuesta.length, icon: Clock },
                     { id: "contestaron", label: "Contestaron", cant: contestaron.length, icon: Reply },
                 ]}
             />
@@ -417,9 +437,23 @@ export default function VivoMenuLocalesPage() {
             ) : pestania === "seguir" ? (
                 <section className="space-y-3">
                     <p className="text-[11px] text-muted-foreground leading-relaxed">
-                        Día 3 y día 8. Si alguno contestó, tocá &ldquo;Contestó&rdquo; y pasa a la otra pestaña.
+                        Día 3, día 8 y los que ya te contestaron, en la fecha que quedó anotada. Si alguno contestó, tocá &ldquo;Contestó&rdquo; y pasa a la otra pestaña.
                     </p>
-                    {seguimientos.length === 0 && <Vacio texto="No hay seguimientos que toquen hoy." />}
+                    {seguimientos.length === 0 && seguimientosRespuesta.length === 0 && <Vacio texto="No hay seguimientos que toquen hoy." />}
+                    {seguimientosRespuesta.map((p) => {
+                        const texto = mensajeSeguimiento(p, textosVivoMenu(p));
+                        return (
+                            <TarjetaSeguimiento
+                                key={p.id}
+                                p={p}
+                                texto={texto}
+                                mensaje={(id, x, fecha) => responderVivoMenu(id, x, fecha, precio)}
+                                onEnviar={() => responder(p, { fecha_revision_fu1: hoyISO() }, texto, "seguimiento enviado")}
+                                onContesto={() => contesto(p)}
+                                onResponder={responder}
+                            />
+                        );
+                    })}
                     {seguimientos.map(({ p, accion }) => {
                         const paso = accion!.paso as "fu1" | "fu2";
                         const canal: CanalVivo = p.canal === "instagram" ? "instagram" : canalVivo(p);
@@ -441,6 +475,7 @@ export default function VivoMenuLocalesPage() {
                             </Tarjeta>
                         );
                     })}
+                    <Agenda prospectos={locales} onContesto={contesto} />
                     {enCurso.length > 0 && (
                         <details className="rounded-xl border border-border bg-card/40 p-3">
                             <summary className="text-xs text-muted-foreground cursor-pointer">
@@ -464,19 +499,37 @@ export default function VivoMenuLocalesPage() {
             ) : (
                 <section className="space-y-3">
                     <p className="text-[11px] text-muted-foreground leading-relaxed">
-                        Contestales lo antes posible: de 15 a 18 el dueño está libre, después entra al servicio. Cada botón abre
-                        el chat con el mensaje de ese paso.
+                        Contestales lo antes posible: de 15 a 18 el dueño está libre, después entra al servicio. Al elegir qué te dijo queda guardado, se abre el chat con la respuesta y pasa a Seguir.
                     </p>
-                    {contestaron.length === 0 && <Vacio texto="Todavía no contestó nadie." />}
+                    {contestaron.length === 0 && <SinContestar />}
                     {contestaron.map((p) => (
                         <TarjetaContesto
                             key={p.id}
                             p={p}
-                            onEnviar={(paso, texto) => enviar(p, paso, canalVivo(p), texto)}
-                            onGuardar={(c) => guardar(p, c)}
+                            opciones={OPCIONES_VIVOMENU}
+                            mensaje={(id, x, fecha) => responderVivoMenu(id, x, fecha, precio)}
+                            precio={precio}
+                            onPrecio={setPrecio}
+                            labelCliente="Pasó a cliente"
+                            onResponder={responder}
+                            onGuardar={(x) => guardar(p, x)}
                             onCliente={() => cliente(p)}
-                        />
+                        >
+                            <CartaPropia
+                                p={p}
+                                onGuardar={(x) => guardar(p, x)}
+                                onMandar={(carta) =>
+                                    responder(
+                                        p,
+                                        { ...cambiosSeguimiento(p, { tipo: "carta", fecha: sumarDias(hoyISO(), 2), motivo: "" }), revision_url: carta },
+                                        `Listo, acá está tu carta: ${carta}\n\nProbá armar un pedido como si fueras un cliente y decime qué te parece.`,
+                                        "carta enviada, en dos días vuelve en Seguir"
+                                    )
+                                }
+                            />
+                        </TarjetaContesto>
                     ))}
+                    <NoSiguieron prospectos={locales} onContesto={contesto} />
                 </section>
             )}
         </div>
@@ -607,63 +660,31 @@ function TarjetaLocal({
     );
 }
 
-function TarjetaContesto({
-    p, onEnviar, onGuardar, onCliente,
+function CartaPropia({
+    p, onGuardar, onMandar,
 }: {
     p: Prospecto;
-    onEnviar: (paso: PasoMensajeVivoMenu, texto: string) => void;
     onGuardar: (c: Partial<Prospecto>) => void;
-    onCliente: () => void;
+    onMandar: (carta: string) => void;
 }) {
     const [carta, setCarta] = useState(p.revision_url);
-    const [nombre, setNombre] = useState(p.contacto_nombre);
-    useEffect(() => setNombre(p.contacto_nombre), [p.id, p.contacto_nombre]);
-    const pasos: PasoMensajeVivoMenu[] = ["rama_dueno", "rama_empleado", "interes_tibio", "compromiso_visita", "fu3", "no_interesa"];
     return (
-        <Tarjeta p={p} extra={<span />}>
-            <p className="text-[11px] text-muted-foreground">
-                Contestó {p.fecha_respuesta ? `el ${p.fecha_respuesta.split("-").reverse().slice(0, 2).join("/")}` : ""}
-                {p.estado === "reunion" ? " · visita propuesta" : ""}
-            </p>
-            <label className="block space-y-1 text-[11px] text-muted-foreground">
-                <span>¿Cómo se llama quien te contestó? (los mensajes lo usan)</span>
-                <input
-                    value={nombre}
-                    onChange={(e) => setNombre(e.target.value)}
-                    onBlur={() => nombre.trim() !== p.contacto_nombre && onGuardar({ contacto_nombre: nombre.trim() })}
-                    placeholder="Ej: Juan"
-                    className="w-full px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground"
-                />
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-                {pasos.map((paso) => (
-                    <Boton key={paso} onClick={() => onEnviar(paso, generarMensajeVivoMenu(paso, { ...p, revision_url: carta, contacto_nombre: nombre }))} tono={paso === "no_interesa" ? "neutro" : "personal"}>
-                        <span className="text-[11px]">{PASO_VIVOMENU_LABELS[paso]}</span>
-                    </Boton>
-                ))}
-                <Boton onClick={onCliente} tono="ok" icon={UserPlus}>
-                    <span className="text-[11px]">Pasó a cliente</span>
-                </Boton>
-            </div>
+        <>
             <label className="block space-y-1 text-[11px] text-muted-foreground">
                 <span>El link de su carta, cuando se la armes</span>
                 <input
                     value={carta}
                     onChange={(e) => setCarta(e.target.value)}
-                    onBlur={() => carta !== p.revision_url && onGuardar({ revision_url: carta })}
+                    onBlur={() => carta.trim() !== p.revision_url && onGuardar({ revision_url: carta.trim() })}
                     placeholder="https://vivomenu.com.ar/m/…"
                     className="w-full px-3 py-2 rounded-lg bg-background border border-border text-xs text-foreground"
                 />
             </label>
             {carta.trim() && (
-                <Boton
-                    onClick={() => onEnviar("interes_tibio", `Listo, acá está tu carta: ${carta.trim()}. Probá armar un pedido como si fueras un cliente y decime qué te parece.`)}
-                    tono="business"
-                    icon={MessageCircle}
-                >
+                <Boton onClick={() => onMandar(carta.trim())} tono="business" icon={MessageCircle}>
                     Mandarle su carta
                 </Boton>
             )}
-        </Tarjeta>
+        </>
     );
 }

@@ -11,6 +11,7 @@ import { Plus, Search } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import type { Prospecto } from "@/lib/types";
+import { enSeguimiento, noSiguio, MOTIVO_DIJO_NO } from "@/lib/respuestas";
 import { buscarProspectos, datosDeLink, estadoCorto, nombreDesdeUsuario, type AltaRapida } from "@/lib/celular-prospeccion";
 
 const yaContactado = (p: Prospecto) => !!(p.fecha_envio || p.prueba_enviada_at || (p.mensaje_enviado || "").trim());
@@ -36,8 +37,8 @@ export function BuscarOCargar({
 
     const accion = (p: Prospecto): Accion => {
         if (p.estado === "cliente" || p.estado === "acordado") return null;
-        if (p.estado === "respondio" || p.estado === "reunion") return { label: "Abrir", fn: () => onAbrir(p) };
-        if (p.estado === "descartado" && p.motivo_descarte === "Dijo que no") return { label: "Volvió a escribir", fn: () => onContesto(p) };
+        if (p.estado === "respondio" || (p.estado === "reunion" && !enSeguimiento(p))) return { label: "Abrir", fn: () => onAbrir(p) };
+        if (noSiguio(p) || (p.estado === "descartado" && p.motivo_descarte === MOTIVO_DIJO_NO)) return { label: "Volvió a escribir", fn: () => onContesto(p) };
         if (!yaContactado(p)) return { label: "Escribirle hoy", fn: () => onEscribirHoy(p) };
         return { label: "Contestó", fn: () => onContesto(p) };
     };

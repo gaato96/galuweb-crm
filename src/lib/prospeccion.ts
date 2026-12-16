@@ -50,6 +50,9 @@ export function normalizarEscaneo(e: Partial<EscaneoProspecto> | null | undefine
         ...(e?.sarvo ? { sarvo: { ...ESCANEO_SARVO_VACIO, ...e.sarvo } } : {}),
         // Lo de VivoMenu, igual: se conserva tal cual.
         ...(e?.vivo ? { vivo: e.vivo } : {}),
+        // Y lo de verificar-google.ts y el seguimiento de los que contestaron.
+        ...(e?.google ? { google: e.google } : {}),
+        ...(e?.seguimiento ? { seguimiento: e.seguimiento } : {}),
     };
 }
 
@@ -1371,11 +1374,15 @@ export function fechaDeContacto(p: Prospecto): string | null {
     return p.fecha_fu3 || p.fecha_fu2 || p.fecha_fu1 || p.fecha_envio;
 }
 
+/** Contestó y después se cerró (dijo que no, o le interesó y no siguió): igual cuenta como respuesta. */
+const cerradoConRespuesta = (p: Prospecto) =>
+    (p.estado === "descartado" || p.estado === "sin_respuesta") && !!p.fecha_respuesta;
+
 export function fueEnviado(p: Prospecto): boolean {
-    return ESTADOS_ENVIADOS.includes(p.estado);
+    return ESTADOS_ENVIADOS.includes(p.estado) || cerradoConRespuesta(p);
 }
 export function respondio(p: Prospecto): boolean {
-    return ESTADOS_RESPONDIO.includes(p.estado);
+    return ESTADOS_RESPONDIO.includes(p.estado) || cerradoConRespuesta(p);
 }
 
 function agrupar(prospectos: Prospecto[], clave: (p: Prospecto) => string): CorteMetrica[] {
