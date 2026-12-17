@@ -3,16 +3,13 @@ import { COOKIE_SESION, esRutaPublica, tokenValido } from "@/lib/auth";
 
 /**
  * Cierra el panel completo y todas las APIs. Solo quedan abiertos el login,
- * el portal del cliente y los briefs — que son las páginas que el cliente
- * tiene que poder abrir sin credenciales.
+ * el portal del cliente y la cotización por link, que son las páginas que el
+ * cliente tiene que poder abrir sin credenciales.
  */
 export async function middleware(req: NextRequest) {
     const { pathname } = req.nextUrl;
 
     if (esRutaPublica(pathname)) return NextResponse.next();
-    // El endpoint de login tiene que ser alcanzable para poder autenticarse.
-    if (pathname === "/api/auth/login") return NextResponse.next();
-
     const secreto = process.env.CRM_PASSWORD;
 
     // Sin clave configurada no se puede validar nada: se cierra en vez de abrir.
@@ -33,7 +30,7 @@ export async function middleware(req: NextRequest) {
     if (ok) return NextResponse.next();
 
     if (pathname.startsWith("/api/")) {
-        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+        return NextResponse.json({ error: "No autorizado", message: "La sesión venció: volvé a entrar" }, { status: 401, headers: { "x-crm-sesion": "vencida" } });
     }
 
     const url = req.nextUrl.clone();

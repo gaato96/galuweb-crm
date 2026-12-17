@@ -8,12 +8,15 @@ import { cn, formatCurrency } from "@/lib/utils";
 import { finanzasStore, mensajeError } from "@/lib/store";
 import { registrarLog } from "@/lib/proyecto-acciones";
 import { aISO, fechaCorta, generarPlanCobro, resumenCobros } from "@/lib/proyecto-gestion";
-import type { TipoFinanza } from "@/lib/types";
+import type { Moneda, TipoFinanza } from "@/lib/types";
 import { ui, type ProyectoCtx } from "./ctx";
 
 export default function FinanzasTab({ ctx }: { ctx: ProyectoCtx }) {
     const { proyecto, finanzas } = ctx;
     const hoy = aISO(new Date());
+    /** Todo el proyecto va en una moneda: los números de arriba se suman. */
+    const moneda: Moneda = proyecto.moneda || "USD";
+    const plata = (n: number) => formatCurrency(n, moneda);
     const [monto, setMonto] = useState<number>(Number(proyecto.monto_total) || 0);
     const r = resumenCobros(finanzas, Number(proyecto.monto_total) || 0, hoy);
     const gastos = finanzas.filter((f) => f.tipo !== "ingreso");
@@ -22,16 +25,16 @@ export default function FinanzasTab({ ctx }: { ctx: ProyectoCtx }) {
     const [plan, setPlan] = useState({ anticipoPct: finanzas.length ? 0 : 50, cuotas: 1, fecha: hoy, cobrado: false });
     const montoPlan = r.sinPlanificar > 0 ? r.sinPlanificar : 0;
     const preview = useMemo(() => generarPlanCobro({
-        proyectoId: proyecto.id, nombreProyecto: proyecto.nombre, monto: montoPlan,
+        proyectoId: proyecto.id, nombreProyecto: proyecto.nombre, monto: montoPlan, moneda,
         anticipoPct: plan.anticipoPct, cuotas: plan.cuotas, fechaPrimerCobro: plan.fecha, anticipoCobrado: plan.cobrado,
-    }), [proyecto.id, proyecto.nombre, montoPlan, plan]);
+    }), [proyecto.id, proyecto.nombre, montoPlan, moneda, plan]);
 
     const [nuevo, setNuevo] = useState({ monto: 0, tipo: "ingreso" as TipoFinanza, descripcion: "", fecha: hoy, cobrado: false });
     const [guardando, setGuardando] = useState(false);
 
     const guardarMonto = async () => {
         if (await ctx.guardarProyecto({ monto_total: monto }, "Monto actualizado")) {
-            registrarLog(proyecto.id, "Monto del proyecto actualizado", formatCurrency(monto));
+            registrarLog(proyecto.id, "Monto del proyecto actualizado", plata(monto));
         }
     };
 
@@ -55,6 +58,7 @@ export default function FinanzasTab({ ctx }: { ctx: ProyectoCtx }) {
             await finanzasStore.create({
                 proyecto_id: proyecto.id,
                 monto: nuevo.monto,
+                moneda,
                 tipo: nuevo.tipo,
                 descripcion: nuevo.descripcion.trim() || `${proyecto.nombre} — ${esIngreso ? "Cobro" : "Gasto"}`,
                 cuotas_totales: 1,
@@ -75,7 +79,7 @@ export default function FinanzasTab({ ctx }: { ctx: ProyectoCtx }) {
     const alternarCobrado = async (id: string, cobrado: boolean, descripcion: string, m: number) => {
         try {
             await finanzasStore.marcarCobrado(id, cobrado);
-            if (cobrado) registrarLog(proyecto.id, "Cobro registrado", `${descripcion} — ${formatCurrency(m)}`);
+            if (cobrado) registrarLog(proyecto.id, "Cobro registrado", `${descripcion} — ${plata(m)}`);
             await ctx.recargar("finanzas", "logs");
         } catch (e) { toast.error("Error: " + mensajeError(e)); }
     };
@@ -90,7 +94,20 @@ export default function FinanzasTab({ ctx }: { ctx: ProyectoCtx }) {
         <div className="space-y-5">
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className={cn(ui.card, "space-y-2")}>
-                    <p className={ui.label}>Monto del proyecto</p>
+                    <div className="flex items-center justify-between gap-2">
+                        <p className={ui.label}>Monto del proyecto</p>
+                        <select
+                            aria-label="Moneda del proyecto"
+                            value={moneda}
+                            disabled={finanzas.length > 0}
+                            title={finanzas.length > 0 ? "Ya tiene movimientos cargados en esta moneda" : undefined}
+                            onChange={(e) => ctx.guardarProyecto({ moneda: e.target.value as Moneda }, "Moneda actualizada")}
+                            className="bg-transparent text-[11px] font-bold text-muted-foreground disabled:opacity-60"
+                        >
+                            <option value="USD">USD</option>
+                            <option value="ARS">ARS</option>
+                        </select>
+                    </div>
                     <div className="flex gap-1.5">
                         <input type="number" min={0} value={monto || ""} onChange={(e) => setMonto(Number(e.target.value))} className={cn(ui.input, "font-bold text-sm")} />
                         {monto !== (Number(proyecto.monto_total) || 0) && (
@@ -100,24 +117,24 @@ export default function FinanzasTab({ ctx }: { ctx: ProyectoCtx }) {
                 </div>
                 <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4">
                     <p className={ui.label}>Cobrado</p>
-                    <p className="text-xl font-black text-emerald-400">{formatCurrency(r.cobrado)}</p>
+                    <p className="text-xl font-black text-emerald-400">{plata(r.cobrado)}</p>
                     <p className="text-[10px] text-muted-foreground">{r.pctCobrado}% del total</p>
                 </div>
                 <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4">
                     <p className={ui.label}>Por cobrar</p>
-                    <p className="text-xl font-black text-amber-400">{formatCurrency(r.pendiente)}</p>
+                    <p className="text-xl font-black text-amber-400">{plata(r.pendiente)}</p>
                     <p className="text-[10px] text-muted-foreground">{r.vencidos.length ? <span className="text-rose-400 font-bold">{r.vencidos.length} vencido(s)</span> : r.proximo ? `Próximo ${fechaCorta(r.proximo.fecha_cobro)}` : "Nada pendiente"}</p>
                 </div>
                 <div className="rounded-2xl border border-primary/30 bg-primary/5 p-4">
                     <p className={ui.label}>Margen</p>
-                    <p className="text-xl font-black text-primary">{formatCurrency(r.planificado - totalGastos)}</p>
-                    <p className="text-[10px] text-muted-foreground">Gastos vinculados: {formatCurrency(totalGastos)}</p>
+                    <p className="text-xl font-black text-primary">{plata(r.planificado - totalGastos)}</p>
+                    <p className="text-[10px] text-muted-foreground">Gastos vinculados: {plata(totalGastos)}</p>
                 </div>
             </div>
 
             {r.sinPlanificar > 0 && (
                 <div className={cn(ui.card, "border-amber-500/30 space-y-3")}>
-                    <h3 className={ui.h3}><Wallet className="w-4 h-4 text-amber-400" /> Falta planificar {formatCurrency(r.sinPlanificar)}</h3>
+                    <h3 className={ui.h3}><Wallet className="w-4 h-4 text-amber-400" /> Falta planificar {plata(r.sinPlanificar)}</h3>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                         <div>
                             <label className={ui.label}>Anticipo %</label>
@@ -138,7 +155,7 @@ export default function FinanzasTab({ ctx }: { ctx: ProyectoCtx }) {
                     <div className="flex flex-wrap gap-1.5">
                         {preview.map((c, i) => (
                             <span key={i} className="text-[10px] px-2 py-1 rounded-lg bg-secondary border border-border">
-                                {c.descripcion.split(" — ")[1]} · <strong>{formatCurrency(c.monto)}</strong> · {fechaCorta(c.fecha_cobro)}
+                                {c.descripcion.split(" — ")[1]} · <strong>{plata(c.monto)}</strong> · {fechaCorta(c.fecha_cobro)}
                             </span>
                         ))}
                     </div>
@@ -170,7 +187,7 @@ export default function FinanzasTab({ ctx }: { ctx: ProyectoCtx }) {
                                     </p>
                                 </div>
                                 <span className={cn("text-sm font-black", ingreso ? (cobrado ? "text-emerald-400" : "text-amber-400") : "text-rose-400")}>
-                                    {ingreso ? "+" : "-"}{formatCurrency(Number(f.monto))}
+                                    {ingreso ? "+" : "-"}{plata(Number(f.monto))}
                                 </span>
                                 <button onClick={() => borrar(f.id)} className="opacity-0 group-hover:opacity-100 p-1 text-muted-foreground hover:text-rose-400"><Trash2 className="w-3.5 h-3.5" /></button>
                             </div>

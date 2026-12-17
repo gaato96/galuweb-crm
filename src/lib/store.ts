@@ -3,7 +3,7 @@
 // ============================================================
 import { supabase } from "./supabase";
 import {
-    Cliente, Proyecto, Tarea, Cotizacion, Finanza, Brief, Recurso,
+    Abono, Cliente, Proyecto, Tarea, Cotizacion, Finanza, Brief, Recurso,
     EtapaCliente, Infraestructura, TicketSoporte, LogProyecto, Idea,
     ScraperBusqueda, ProspectoScraped, Prospecto, ArchivoProyecto, SolicitudProyecto
 } from "./types";
@@ -12,12 +12,30 @@ import {
     normalizarEscaneo, calcularNivelDato, calcularScore, prospectoVacio,
     clasificarWebDesdeUrl, telefonoAWhatsapp, normalizar, hoyISO
 } from "./prospeccion";
+import { SERVICIO_LABELS, siguienteCobro } from "./finanzas";
 
 // ============================================================
 // CRUD Operations (Supabase-backed)
 // ============================================================
 
 // --- Clientes ---
+/**
+ * Guarda aunque falte correr 20261217_1_modulos_nuevos.sql: si la base no
+ * conoce una columna nueva, se reintenta sin ella en vez de perder el registro.
+ */
+async function tolerante<D extends object, R>(datos: D, nuevas: string[], guardar: (d: D) => Promise<R>): Promise<R> {
+    try {
+        return await guardar(datos);
+    } catch (e) {
+        if ((e as { code?: string })?.code !== "PGRST204") throw e;
+        const limpiar = (x: object) => Object.fromEntries(Object.entries(x).filter(([k]) => !nuevas.includes(k)));
+        return guardar((Array.isArray(datos) ? datos.map(limpiar) : limpiar(datos)) as D);
+    }
+}
+const NUEVAS_FINANZAS = ["moneda", "abono_id", "recurrente_hasta"];
+const NUEVAS_PROYECTOS = ["moneda", "fecha_cierre", "posventa"];
+const NUEVAS_COTIZACIONES = ["moneda"];
+
 export const clientesStore = {
     getAll: async (): Promise<Cliente[]> => {
         const { data, error } = await supabase.from("clientes").select("*").order("created_at", { ascending: false });
@@ -98,14 +116,18 @@ export const proyectosStore = {
         if (error) throw error;
     },
     create: async (data: Omit<Proyecto, "id" | "created_at">): Promise<Proyecto> => {
-        const { data: created, error } = await supabase.from("proyectos").insert(data).select().single();
-        if (error) throw error;
-        return created;
+        return tolerante(data, NUEVAS_PROYECTOS, async (d) => {
+            const { data: created, error } = await supabase.from("proyectos").insert(d).select().single();
+            if (error) throw error;
+            return created;
+        });
     },
     update: async (id: string, data: Partial<Proyecto>): Promise<Proyecto> => {
-        const { data: updated, error } = await supabase.from("proyectos").update(data).eq("id", id).select().single();
-        if (error) throw error;
-        return updated;
+        return tolerante(data, NUEVAS_PROYECTOS, async (d) => {
+            const { data: updated, error } = await supabase.from("proyectos").update(d).eq("id", id).select().single();
+            if (error) throw error;
+            return updated;
+        });
     },
     delete: async (id: string): Promise<void> => {
         const { error } = await supabase.from("proyectos").delete().eq("id", id);
@@ -216,14 +238,18 @@ export const cotizacionesStore = {
         return data || [];
     },
     create: async (data: Omit<Cotizacion, "id" | "created_at">): Promise<Cotizacion> => {
-        const { data: created, error } = await supabase.from("cotizaciones").insert(data).select().single();
-        if (error) throw error;
-        return created;
+        return tolerante(data, NUEVAS_COTIZACIONES, async (d) => {
+            const { data: created, error } = await supabase.from("cotizaciones").insert(d).select().single();
+            if (error) throw error;
+            return created;
+        });
     },
     update: async (id: string, data: Partial<Cotizacion>): Promise<Cotizacion> => {
-        const { data: updated, error } = await supabase.from("cotizaciones").update(data).eq("id", id).select().single();
-        if (error) throw error;
-        return updated;
+        return tolerante(data, NUEVAS_COTIZACIONES, async (d) => {
+            const { data: updated, error } = await supabase.from("cotizaciones").update(d).eq("id", id).select().single();
+            if (error) throw error;
+            return updated;
+        });
     },
     delete: async (id: string): Promise<void> => {
         const { error } = await supabase.from("cotizaciones").delete().eq("id", id);
@@ -244,14 +270,18 @@ export const finanzasStore = {
         return data;
     },
     create: async (data: Omit<Finanza, "id" | "created_at">): Promise<Finanza> => {
-        const { data: created, error } = await supabase.from("finanzas").insert(data).select().single();
-        if (error) throw error;
-        return created;
+        return tolerante(data, NUEVAS_FINANZAS, async (d) => {
+            const { data: created, error } = await supabase.from("finanzas").insert(d).select().single();
+            if (error) throw error;
+            return created;
+        });
     },
     update: async (id: string, data: Partial<Finanza>): Promise<Finanza> => {
-        const { data: updated, error } = await supabase.from("finanzas").update(data).eq("id", id).select().single();
-        if (error) throw error;
-        return updated;
+        return tolerante(data, NUEVAS_FINANZAS, async (d) => {
+            const { data: updated, error } = await supabase.from("finanzas").update(d).eq("id", id).select().single();
+            if (error) throw error;
+            return updated;
+        });
     },
     getByProyecto: async (proyectoId: string): Promise<Finanza[]> => {
         const { data, error } = await supabase.from("finanzas").select("*").eq("proyecto_id", proyectoId).order("fecha_cobro", { ascending: true });
@@ -259,9 +289,11 @@ export const finanzasStore = {
         return data || [];
     },
     createBulk: async (items: Omit<Finanza, "id" | "created_at">[]): Promise<Finanza[]> => {
-        const { data, error } = await supabase.from("finanzas").insert(items).select();
-        if (error) throw error;
-        return data || [];
+        return tolerante(items, NUEVAS_FINANZAS, async (d) => {
+            const { data, error } = await supabase.from("finanzas").insert(d).select();
+            if (error) throw error;
+            return data || [];
+        });
     },
     marcarCobrado: async (id: string, cobrado: boolean = true): Promise<Finanza> => {
         const today = hoyISO();
@@ -276,6 +308,61 @@ export const finanzasStore = {
     },
     delete: async (id: string): Promise<void> => {
         const { error } = await supabase.from("finanzas").delete().eq("id", id);
+        if (error) throw error;
+    },
+};
+
+// --- Abonos ---
+export const abonosStore = {
+    getAll: async (): Promise<Abono[]> => {
+        const { data, error } = await supabase.from("abonos").select("*").order("proximo_cobro", { ascending: true });
+        if (error) throw error;
+        return data || [];
+    },
+    create: async (data: Omit<Abono, "id" | "created_at">): Promise<Abono> => {
+        const { data: created, error } = await supabase.from("abonos").insert(data).select().single();
+        if (error) throw error;
+        return created;
+    },
+    update: async (id: string, data: Partial<Abono>): Promise<Abono> => {
+        const { data: updated, error } = await supabase.from("abonos").update(data).eq("id", id).select().single();
+        if (error) throw error;
+        return updated;
+    },
+    delete: async (id: string): Promise<void> => {
+        const { error } = await supabase.from("abonos").delete().eq("id", id);
+        if (error) throw error;
+    },
+    /** Entró la plata: queda en Finanzas y el abono pasa al período siguiente. */
+    cobrar: async (a: Abono): Promise<Abono> => {
+        const [y, m] = a.proximo_cobro.split("-");
+        const { error } = await supabase.from("finanzas").insert({
+            monto: a.monto,
+            moneda: a.moneda,
+            tipo: "ingreso",
+            descripcion: `${a.nombre} — ${SERVICIO_LABELS[a.servicio]} ${a.frecuencia === "anual" ? y : `${m}/${y}`}`,
+            cuotas_totales: 1,
+            cuota_actual: 1,
+            fecha_cobro: a.proximo_cobro,
+            cobrado: true,
+            fecha_cobrado: hoyISO(),
+            abono_id: a.id,
+        });
+        // 23505 = ese período ya estaba cobrado (doble toque, u otra pestaña): solo falta avanzar la fecha.
+        if (error && error.code !== "23505") throw error;
+        return abonosStore.update(a.id, { proximo_cobro: siguienteCobro(a) });
+    },
+};
+
+// --- Configuración ---
+export const configuracionStore = {
+    get: async <T>(clave: string): Promise<T | null> => {
+        const { data, error } = await supabase.from("configuracion").select("valor").eq("clave", clave).maybeSingle();
+        if (error) throw error;
+        return (data?.valor as T) ?? null;
+    },
+    set: async (clave: string, valor: unknown): Promise<void> => {
+        const { error } = await supabase.from("configuracion").upsert({ clave, valor, updated_at: new Date().toISOString() });
         if (error) throw error;
     },
 };
@@ -433,24 +520,25 @@ function traducirErrorStorage(error: unknown): Error {
     return new Error(raw);
 }
 
+/** Sube al lugar que firmó el servidor. Lo usan el panel y el portal del cliente. */
+export async function subirFirmado(firma: { ruta: string; token: string }, file: File): Promise<void> {
+    const { error } = await supabase.storage
+        .from(BUCKET)
+        .uploadToSignedUrl(firma.ruta, firma.token, file, { cacheControl: "3600", contentType: file.type || undefined });
+    if (error) throw traducirErrorStorage(error);
+}
+
 /** Sube un archivo a `carpeta/` dentro del bucket y devuelve su URL pública. */
 async function subirArchivo(file: File, carpeta: string, prefijo = ""): Promise<string> {
-    const fileExt = (file.name.split(".").pop() || "bin").toLowerCase().replace(/[^a-z0-9]/g, "");
-    const fileName = `${prefijo}${Date.now()}_${Math.random().toString(36).slice(2)}.${fileExt}`;
-    const filePath = `${carpeta}/${fileName}`;
-
-    const { error: uploadError } = await supabase.storage
-        .from(BUCKET)
-        .upload(filePath, file, {
-            cacheControl: "3600",
-            upsert: false,
-            contentType: file.type || undefined,
-        });
-
-    if (uploadError) throw traducirErrorStorage(uploadError);
-
-    const { data } = supabase.storage.from(BUCKET).getPublicUrl(filePath);
-    return data.publicUrl;
+    const res = await fetch("/api/archivos/firmar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ carpeta, nombre: file.name, prefijo }),
+    });
+    const firma = await res.json().catch(() => ({}));
+    if (!res.ok) throw traducirErrorStorage(new Error(firma.error || "No se pudo preparar la subida"));
+    await subirFirmado(firma, file);
+    return firma.url;
 }
 
 export const storageStore = {
@@ -936,19 +1024,37 @@ export const listasStore = {
 
 export const prospectosStore = {
     /**
-     * Todos, en páginas de 1000. Supabase corta cada consulta en 1000 filas sin
+     * Todos, de a páginas. Supabase corta cada consulta en 1000 filas sin
      * avisar: con 1264 prospectos, los 264 de menor score no aparecían en ninguna
      * pantalla (la planilla de agencias mostraba 124 de 161). El `id` como
      * segundo orden hace estable la paginación entre empates de score.
      */
     getAll: async (): Promise<Prospecto[]> => {
-        const PAGINA = 1000;
+        const PAGINA = 500;
         const filas: Record<string, unknown>[] = [];
         for (let desde = 0; ; desde += PAGINA) {
             const { data, error } = await supabase
                 .from("prospectos")
                 .select("*")
                 .order("score", { ascending: false })
+                .order("id", { ascending: true })
+                .range(desde, desde + PAGINA - 1);
+            if (error) throw error;
+            filas.push(...((data || []) as Record<string, unknown>[]));
+            if (!data || data.length < PAGINA) break;
+        }
+        return filas.map(rowToProspecto);
+    },
+
+    /** Los que ya se contactaron: lo que necesitan Hoy y las métricas, sin traer los miles sin escribir. */
+    getTrabajados: async (): Promise<Prospecto[]> => {
+        const PAGINA = 500;
+        const filas: Record<string, unknown>[] = [];
+        for (let desde = 0; ; desde += PAGINA) {
+            const { data, error } = await supabase
+                .from("prospectos")
+                .select("*")
+                .or("fecha_envio.not.is.null,fecha_respuesta.not.is.null,estado.in.(respondio,reunion,revision_enviada,cliente)")
                 .order("id", { ascending: true })
                 .range(desde, desde + PAGINA - 1);
             if (error) throw error;
@@ -1175,8 +1281,13 @@ export const prospectosStore = {
         return prospectosStore.createBulk(items, universo);
     },
 
-    /** Pasa un prospecto trabajado al pipeline de clientes conservando el análisis. */
+    /** Compró: pasa a Clientes con su mail, su teléfono y todo lo que se habló. Si ya había pasado, devuelve el que está. */
     convertirACliente: async (p: Prospecto): Promise<Cliente> => {
+        const anterior = p.cliente_id ? await clientesStore.getById(p.cliente_id) : null;
+        if (anterior) {
+            if (p.estado !== "cliente") await prospectosStore.update(p.id, { estado: "cliente" }, p);
+            return anterior;
+        }
         const escaneo = normalizarEscaneo(p.escaneo);
         const debilidades = [
             escaneo.tiene_queja_cliente ? `Queja pública de un cliente: "${escaneo.queja_textual}"` : "",
@@ -1186,10 +1297,10 @@ export const prospectosStore = {
         const cliente = await clientesStore.create({
             nombre: p.contacto_nombre || p.negocio,
             negocio: p.negocio,
-            email: "",
-            tel: p.telefono,
+            email: p.email || "",
+            tel: p.telefono || p.telefono_wa,
             canal: p.canal === "whatsapp" ? "WhatsApp (prospección en frío)" : "Instagram DM (prospección en frío)",
-            etapa: "contactado" as EtapaCliente,
+            etapa: "cliente_actual" as EtapaCliente,
             info_investigacion: {
                 que_hace: `${p.rubro}${p.especialidad ? ` — ${p.especialidad}` : ""} en ${p.ciudad}. ${p.direccion}`,
                 puntos_debiles: debilidades.join("\n") || p.dato_usado,
@@ -1199,6 +1310,9 @@ export const prospectosStore = {
             },
             msg_whatsapp: p.mensaje_enviado,
             notas_seguimiento: [
+                ...(p.notas?.trim()
+                    ? [{ id: `nota-prospeccion-${Date.now()}`, fecha: p.fecha_envio || hoyISO(), texto: `Lo que se habló en prospección:\n${p.notas.trim()}` }]
+                    : []),
                 {
                     id: `nota-${Date.now()}`,
                     fecha: hoyISO(),

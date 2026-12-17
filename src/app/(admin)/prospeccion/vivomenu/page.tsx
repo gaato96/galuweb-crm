@@ -22,7 +22,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
-    ArrowLeft, UtensilsCrossed, MessageCircle, Instagram, Clock, Reply, Loader2, X, ExternalLink, UserPlus, Undo2, Settings2,
+    ArrowLeft, UtensilsCrossed, MessageCircle, Instagram, Clock, Reply, Loader2, X, ExternalLink, Undo2, Settings2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn, hoyISO } from "@/lib/utils";
@@ -39,8 +39,10 @@ import { Tarjeta, Boton, Vacio, Pestanias } from "@/components/prospeccion/celul
 import { BuscarOCargar } from "@/components/prospeccion/buscar-o-cargar";
 import { camposAltaRapida, conLoGuardado, type AltaRapida } from "@/lib/celular-prospeccion";
 import {
-    TarjetaContesto, TarjetaSeguimiento, Agenda, NoSiguieron, SinContestar, registrarRespuesta, usePrecio, type Responder,
+    TarjetaContesto, TarjetaSeguimiento, Agenda, NoSiguieron, SinContestar, registrarRespuesta, type Responder,
 } from "@/components/prospeccion/contestaron";
+import { CierreVenta } from "@/components/prospeccion/cierre-venta";
+import { useConfigVentas } from "@/components/prospeccion/use-config-ventas";
 import { cambiosSeguimiento, cambiosContesto, cierreSeguimiento, esperaTuRespuesta, mensajeSeguimiento, sumarDias, tocaSeguimiento } from "@/lib/respuestas";
 
 type Pestania = "hoy" | "seguir" | "contestaron";
@@ -70,8 +72,16 @@ export default function VivoMenuLocalesPage() {
     const [foco, setFoco] = useState<string | null>(null);
     const autoEscaneado = useRef(false);
     const cerradosAuto = useRef(false);
-    /** Lo que se pasa cuando preguntan el precio: se carga una vez desde la tarjeta. */
-    const [precio, setPrecio] = usePrecio("vivomenu.precio");
+    /** El que compró: se abre el cierre de venta. */
+    const [vendido, setVendido] = useState<Prospecto | null>(null);
+
+    // Desde "Hoy" se entra directo a la pestaña que corresponde.
+    useEffect(() => {
+        const ver = new URLSearchParams(window.location.search).get("ver");
+        if (ver === "contestaron" || ver === "seguir") setPestania(ver);
+    }, []);
+    /** Los precios y mensajes editados en Configuración. */
+    const { config, guardarPrecio } = useConfigVentas();
 
     useEffect(() => {
         setEsAndroid(/android/i.test(navigator.userAgent));
@@ -300,16 +310,6 @@ export default function VivoMenuLocalesPage() {
 
     const deshacerEnvio = (p: Prospecto) => guardar(p, { estado: "calificado", fecha_envio: null, mensaje_enviado: "" });
 
-    const cliente = async (p: Prospecto) => {
-        try {
-            await prospectosStore.convertirACliente(p);
-            await cargar();
-            toast.success(`${nombreCorto(p.negocio)} pasó a Clientes`);
-        } catch (e) {
-            toast.error(mensajeError(e));
-        }
-    };
-
     const recientes = locales.filter(
         (p) => p.estado === "enviado" && p.fecha_envio === hoy && Date.now() - new Date(p.updated_at || 0).getTime() < 15 * 60_000
     );
@@ -322,6 +322,7 @@ export default function VivoMenuLocalesPage() {
 
     return (
         <div className="max-w-2xl mx-auto space-y-4 pb-24">
+            {vendido && <CierreVenta p={vendido} onCerrar={() => setVendido(null)} onListo={cargar} />}
             <div className="space-y-1">
                 <Link href="/prospeccion" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
                     <ArrowLeft className="w-3.5 h-3.5" /> Prospección
@@ -447,7 +448,7 @@ export default function VivoMenuLocalesPage() {
                                 key={p.id}
                                 p={p}
                                 texto={texto}
-                                mensaje={(id, x, fecha) => responderVivoMenu(id, x, fecha, precio)}
+                                mensaje={responderVivoMenu}
                                 onEnviar={() => responder(p, { fecha_revision_fu1: hoyISO() }, texto, "seguimiento enviado")}
                                 onContesto={() => contesto(p)}
                                 onResponder={responder}
@@ -507,13 +508,13 @@ export default function VivoMenuLocalesPage() {
                             key={p.id}
                             p={p}
                             opciones={OPCIONES_VIVOMENU}
-                            mensaje={(id, x, fecha) => responderVivoMenu(id, x, fecha, precio)}
-                            precio={precio}
-                            onPrecio={setPrecio}
+                            mensaje={responderVivoMenu}
+                            precio={config.precios.vivomenu}
+                            onPrecio={(v) => guardarPrecio("vivomenu", v)}
                             labelCliente="Pasó a cliente"
                             onResponder={responder}
                             onGuardar={(x) => guardar(p, x)}
-                            onCliente={() => cliente(p)}
+                            onCliente={() => setVendido(p)}
                         >
                             <CartaPropia
                                 p={p}

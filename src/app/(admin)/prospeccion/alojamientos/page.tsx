@@ -21,7 +21,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, BedDouble, MessageCircle, Clock, Reply, Loader2, X, ExternalLink, UserPlus, Undo2, Settings2 } from "lucide-react";
+import { ArrowLeft, BedDouble, MessageCircle, Clock, Reply, Loader2, X, ExternalLink, Undo2, Settings2 } from "lucide-react";
 import { toast } from "sonner";
 import { cn, hoyISO } from "@/lib/utils";
 import { prospectosStore, mensajeError } from "@/lib/store";
@@ -33,12 +33,15 @@ import {
 } from "@/lib/alojamientos-mensajes";
 import { linkWhatsapp, type AppWhatsapp } from "@/lib/odontologia-mensajes";
 import { nombreCorto } from "@/lib/turnos";
+import { cuotaAlojamientos } from "@/lib/hoy";
 import { Tarjeta, Boton, Vacio, Pestanias } from "@/components/prospeccion/celular";
 import { BuscarOCargar } from "@/components/prospeccion/buscar-o-cargar";
 import { camposAltaRapida, conLoGuardado, type AltaRapida } from "@/lib/celular-prospeccion";
 import {
     TarjetaContesto, TarjetaSeguimiento, Agenda, NoSiguieron, SinContestar, registrarRespuesta, type Responder,
 } from "@/components/prospeccion/contestaron";
+import { CierreVenta } from "@/components/prospeccion/cierre-venta";
+import { useConfigVentas } from "@/components/prospeccion/use-config-ventas";
 import { cambiosContesto, cierreSeguimiento, esperaTuRespuesta, mensajeSeguimiento, tocaSeguimiento } from "@/lib/respuestas";
 
 type Pestania = "hoy" | "seguir" | "contestaron";
@@ -47,17 +50,8 @@ const SISTEMA = "alojamientos" as const;
 const SIN_CONTACTAR = ["sin_calificar", "calificado"];
 const EN_CURSO = ["enviado", "fu1", "fu2"];
 const DIAS_PARA_CERRAR = 3;
-const RAMPA = [15, 25];
-const TECHO = 30;
 
 const yaContactado = (p: Prospecto) => !!(p.fecha_envio || (p.mensaje_enviado || "").trim());
-
-function cuotaDelDia(alojamientos: Prospecto[], hoy = new Date()): { porDia: number; semana: number } {
-    const fechas = alojamientos.map((p) => p.fecha_envio).filter((f): f is string => !!f).sort();
-    if (fechas.length === 0) return { porDia: RAMPA[0], semana: 1 };
-    const semana = Math.floor(diasDesde(fechas[0], hoy) / 7);
-    return { porDia: RAMPA[semana] ?? TECHO, semana: semana + 1 };
-}
 
 export default function AlojamientosPage() {
     const [universo, setUniverso] = useState<Prospecto[]>([]);
@@ -70,6 +64,16 @@ export default function AlojamientosPage() {
     /** El que buscaste o cargaste para escribirle hoy, fuera de la cola. */
     const [foco, setFoco] = useState<string | null>(null);
     const cerradosAuto = useRef(false);
+    /** El que compró: se abre el cierre de venta. */
+    const [vendido, setVendido] = useState<Prospecto | null>(null);
+
+    // Desde "Hoy" se entra directo a la pestaña que corresponde.
+    useEffect(() => {
+        const ver = new URLSearchParams(window.location.search).get("ver");
+        if (ver === "contestaron" || ver === "seguir") setPestania(ver);
+    }, []);
+    /** Al cargarse, los mensajes se redibujan con los textos editados en Configuración. */
+    useConfigVentas();
 
     useEffect(() => {
         setEsAndroid(/android/i.test(navigator.userAgent));
@@ -121,7 +125,7 @@ export default function AlojamientosPage() {
     // ─── Derivados ───────────────────────────────────────────
 
     const hoy = hoyISO();
-    const cuota = useMemo(() => cuotaDelDia(alojamientos), [alojamientos]);
+    const cuota = useMemo(() => cuotaAlojamientos(alojamientos), [alojamientos]);
     const enviadosHoy = alojamientos.filter((p) => p.fecha_envio === hoy).length;
     const restantesHoy = Math.max(0, cuota.porDia - enviadosHoy);
 
@@ -227,16 +231,6 @@ export default function AlojamientosPage() {
 
     const deshacerEnvio = (p: Prospecto) => guardar(p, { estado: "calificado", fecha_envio: null, mensaje_enviado: "" });
 
-    const cliente = async (p: Prospecto) => {
-        try {
-            await prospectosStore.convertirACliente(p);
-            await cargar();
-            toast.success(`${nombreCorto(p.negocio)} pasó a Clientes`);
-        } catch (e) {
-            toast.error(mensajeError(e));
-        }
-    };
-
     const recientes = alojamientos.filter(
         (p) => p.estado === "enviado" && p.fecha_envio === hoy && Date.now() - new Date(p.updated_at || 0).getTime() < 15 * 60_000
     );
@@ -248,6 +242,7 @@ export default function AlojamientosPage() {
 
     return (
         <div className="max-w-2xl mx-auto space-y-4 pb-24">
+            {vendido && <CierreVenta p={vendido} onCerrar={() => setVendido(null)} onListo={cargar} />}
             <div className="space-y-1">
                 <Link href="/prospeccion" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
                     <ArrowLeft className="w-3.5 h-3.5" /> Prospección
@@ -430,7 +425,7 @@ export default function AlojamientosPage() {
                             labelCliente="Pasó a cliente"
                             onResponder={responder}
                             onGuardar={(x) => guardar(p, x)}
-                            onCliente={() => cliente(p)}
+                            onCliente={() => setVendido(p)}
                         />
                     ))}
                     <NoSiguieron prospectos={alojamientos} onContesto={contesto} />

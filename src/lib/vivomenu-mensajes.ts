@@ -18,8 +18,9 @@
 // ============================================================
 
 import type { Prospecto, EscaneoVivo } from "./types";
-import { diasDesde } from "./prospeccion";
-import { OPCIONES_COMUNES, mensajeComun, type OpcionRespuesta, type TextosSistema } from "./respuestas";
+import { diasDesde, prospectoVacio } from "./prospeccion";
+import { conTexto, configVentas, editable, type MensajeEditable, type Variables } from "./config-mensajes";
+import { COMUNES_EDITABLES, OPCIONES_COMUNES, mensajeComun, type OpcionRespuesta, type TextosSistema } from "./respuestas";
 
 /** Un solo lugar para cambiar quién firma los mensajes. */
 export const VIVOMENU_REMITENTE = "Gastón";
@@ -182,6 +183,30 @@ export function prioridadVivo(p: Prospecto, cadenas?: Set<string>): number {
  */
 // El canal ya no cambia el texto (desde el 2026-12-06 es el mismo por WhatsApp e Instagram); queda en la firma para no tocar a quien lo llama.
 export function generarMensajeVivoMenu(paso: PasoMensajeVivoMenu, p: Prospecto, _canal: CanalVivo = canalVivo(p)): string {
+    return conTexto(claveVivo(paso, p), variablesVivo(p), () => mensajeBaseVivo(paso, p));
+}
+
+function variablesVivo(p: Prospecto): Variables {
+    const { texto1, texto2 } = proximosDiasEnvio();
+    return {
+        negocio: p.negocio,
+        nombre: (p.contacto_nombre || "").trim().split(/\s+/)[0],
+        demo: p.revision_url.trim() || DEMO_VIVOMENU,
+        precio: configVentas().precios.vivomenu,
+        dia1: texto1,
+        dia2: texto2,
+    };
+}
+
+/** El primer mensaje y el día 3 cambian según el local: cada versión se edita aparte. */
+function claveVivo(paso: PasoMensajeVivoMenu, p: Prospecto): string {
+    const suCarta = !!p.revision_url.trim();
+    if (paso === "primer_contacto") return `vivomenu.primer_contacto.${suCarta ? "carta" : enPedidosYa(p) ? "pedidosya" : "whatsapp"}`;
+    if (paso === "fu1") return `vivomenu.fu1.${suCarta ? "carta" : "muestra"}`;
+    return `vivomenu.${paso}`;
+}
+
+function mensajeBaseVivo(paso: PasoMensajeVivoMenu, p: Prospecto): string {
     const suCarta = p.revision_url.trim();
     const link = suCarta || DEMO_VIVOMENU;
 
@@ -336,6 +361,7 @@ export const OPCIONES_VIVOMENU: OpcionRespuesta[] = [
 
 /** El ejemplo que se manda: su carta si ya está armada, si no la de muestra. */
 export const textosVivoMenu = (p: Prospecto): TextosSistema => ({
+    sistema: "vivomenu",
     que: "el menú online",
     demo: p.revision_url.trim() || DEMO_VIVOMENU,
     oferta: "Si me pasás una foto del menú te armo el tuyo gratis, así lo ves funcionando antes de decidir.",
@@ -346,14 +372,35 @@ const PASO_DE_OPCION: Partial<Record<OpcionRespuesta["id"], PasoMensajeVivoMenu>
     dueno: "rama_dueno", interesa: "interes_tibio", recepcion: "rama_empleado", visita: "compromiso_visita", no_interesa: "no_interesa",
 };
 
-/** `precio` es lo que Gastón cargó en la pantalla, tal cual: "$15.000 por mes". */
-export function responderVivoMenu(id: OpcionRespuesta["id"], p: Prospecto, fecha?: string, precio = ""): string {
-    const t = textosVivoMenu(p);
-    if (id === "precio") {
-        return `La instalación es gratis y lo probás 15 días con tus pedidos. Si te sirve, después son ${precio || "[precio]"}. No hay comisión por pedido.
+function mensajePrecioVivo(p: Prospecto): string {
+    return `La instalación es gratis y lo probás 15 días con tus pedidos. Si te sirve, después son ${configVentas().precios.vivomenu || "[precio]"}. No hay comisión por pedido.
 
-Mirá cómo queda, armá un pedido como si fueras un cliente: ${t.demo}`;
-    }
+Mirá cómo queda, armá un pedido como si fueras un cliente: ${textosVivoMenu(p).demo}`;
+}
+
+export function responderVivoMenu(id: OpcionRespuesta["id"], p: Prospecto, fecha?: string): string {
+    if (id === "precio") return conTexto("vivomenu.precio", variablesVivo(p), () => mensajePrecioVivo(p));
     const paso = PASO_DE_OPCION[id];
-    return paso ? generarMensajeVivoMenu(paso, p) : mensajeComun(id, p, t, fecha);
+    return paso ? generarMensajeVivoMenu(paso, p) : mensajeComun(id, p, textosVivoMenu(p), fecha);
+}
+
+/** Todos los mensajes, para editarlos en Configuración. */
+export function editablesVivo(): MensajeEditable[] {
+    const p = { ...prospectoVacio("vivomenu"), negocio: "Pizzería Don Luis", contacto_nombre: "Martín" } as Prospecto;
+    const uno = (paso: PasoMensajeVivoMenu, label = PASO_VIVOMENU_LABELS[paso], extra: Partial<Prospecto> = {}) => {
+        const x = { ...p, ...extra };
+        return editable(claveVivo(paso, x), label, mensajeBaseVivo(paso, x), variablesVivo(x));
+    };
+    const conCarta = { revision_url: "https://vivomenu.com.ar/m/don-luis" };
+    return [
+        uno("primer_contacto", "Primer mensaje: está en PedidosYa", { notas: "PedidosYa" }),
+        uno("primer_contacto", "Primer mensaje: toma pedidos por WhatsApp"),
+        uno("primer_contacto", "Primer mensaje: ya le armaste la carta", conCarta),
+        uno("fu1", "Día 3: con el menú de muestra"),
+        uno("fu1", "Día 3: con su carta armada", conCarta),
+        uno("fu2"), uno("rama_dueno"), uno("interes_tibio"),
+        editable("vivomenu.precio", "Preguntó el precio", mensajePrecioVivo(p), variablesVivo(p)),
+        uno("rama_empleado"), uno("compromiso_visita"), uno("no_interesa"),
+        ...COMUNES_EDITABLES(p, textosVivoMenu(p)),
+    ];
 }

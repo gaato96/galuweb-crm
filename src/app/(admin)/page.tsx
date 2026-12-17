@@ -1,315 +1,163 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import {
-  DollarSign,
-  FolderKanban,
-  Users,
-  TrendingUp,
-  ArrowUpRight,
-  Clock,
-  AlertCircle,
-  Briefcase,
-  UserPlus,
-  CheckSquare
-} from "lucide-react";
-import { cn, formatCurrency, formatDate, daysFromNow } from "@/lib/utils";
-import { clientesStore, proyectosStore, finanzasStore, tareasStore } from "@/lib/store";
-import type { Cliente, Proyecto, Finanza, Tarea } from "@/lib/types";
-import { ETAPA_LABELS, ETAPA_COLORS, PRIORIDAD_COLORS } from "@/lib/types";
-import Link from "next/link";
+// Hoy — la pantalla de inicio: qué hay que hacer, en orden. Reemplaza al
+// Dashboard, que sumaba los ingresos de toda la historia como "del mes" y no
+// mostraba nada de prospección. La lista sale de lib/hoy.ts, igual que la campana
+// y el mail de la mañana.
 
-function KPICard({
-  title,
-  value,
-  subtitle,
-  icon: Icon,
-  color,
-  href,
-}: {
-  title: string;
-  value: string | number;
-  subtitle: string;
-  icon: React.ElementType;
-  color: string;
-  href: string;
-}) {
-  return (
-    <Link href={href} className="block">
-      <div className="relative overflow-hidden rounded-xl border border-border bg-card p-5 card-hover group">
-        <div className="flex items-start justify-between">
-          <div>
-            <p className="text-sm text-muted-foreground mb-1">{title}</p>
-            <h3 className="text-3xl font-bold text-foreground">{value}</h3>
-            <p className="text-xs text-muted-foreground mt-1">{subtitle}</p>
-          </div>
-          <div
-            className={cn(
-              "flex items-center justify-center w-11 h-11 rounded-xl transition-transform group-hover:scale-110",
-              color
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { AlertTriangle, Briefcase, CheckCircle2, CheckSquare, ChevronRight, UserPlus } from "lucide-react";
+import { cn, hoyISO } from "@/lib/utils";
+import { leerHoy } from "@/lib/hoy-datos";
+import { GRUPO_LABELS, ORDEN_GRUPOS, armarHoy, ritmoDelDia, type DatosHoy, type ItemHoy } from "@/lib/hoy";
+import { cobrosPendientes, ingresoMensual, resumenMes, sumar, textoMontos } from "@/lib/finanzas";
+
+const VISIBLES = 5;
+
+const ACCIONES = [
+    { href: "/tareas?new=true", label: "Nueva tarea", icon: CheckSquare },
+    { href: "/clientes?new=true", label: "Nuevo cliente", icon: UserPlus },
+    { href: "/proyectos?new=true", label: "Nuevo proyecto", icon: Briefcase },
+];
+
+function Grupo({ titulo, items }: { titulo: string; items: ItemHoy[] }) {
+    const [todos, setTodos] = useState(false);
+    const lista = todos ? items : items.slice(0, VISIBLES);
+    return (
+        <section className="rounded-2xl border border-border bg-card p-4 space-y-2">
+            <h2 className="text-sm font-bold text-foreground flex items-center justify-between">
+                {titulo}
+                <span className="text-xs tabular-nums text-muted-foreground">{items.length}</span>
+            </h2>
+            <ul className="divide-y divide-border">
+                {lista.map((i) => (
+                    <li key={i.id}>
+                        <Link href={i.href} className="flex items-center gap-3 py-2.5 min-h-[48px] group">
+                            <span className={cn("w-2 h-2 rounded-full shrink-0", i.urgente ? "bg-amber-400" : "bg-border")} aria-hidden="true" />
+                            <span className="min-w-0 flex-1">
+                                <span className="block text-sm font-semibold text-foreground line-clamp-2 [overflow-wrap:anywhere] group-hover:text-primary">{i.titulo}</span>
+                                <span className="block text-xs text-muted-foreground line-clamp-2 [overflow-wrap:anywhere]">{i.detalle}</span>
+                            </span>
+                            <ChevronRight className="w-4 h-4 text-muted-foreground shrink-0" />
+                        </Link>
+                    </li>
+                ))}
+            </ul>
+            {items.length > VISIBLES && (
+                <button onClick={() => setTodos(!todos)} className="w-full py-2 text-xs font-bold text-primary">
+                    {todos ? "Ver menos" : `Ver los ${items.length}`}
+                </button>
             )}
-          >
-            <Icon className="w-5 h-5" />
-          </div>
-        </div>
-        <div className={cn("absolute bottom-0 left-0 h-0.5 w-full opacity-50", color.replace("/20", "/40"))} />
-      </div>
-    </Link>
-  );
+        </section>
+    );
 }
 
-export default function DashboardPage() {
-  const [clientes, setClientes] = useState<Cliente[]>([]);
-  const [proyectos, setProyectos] = useState<Proyecto[]>([]);
-  const [finanzas, setFinanzas] = useState<Finanza[]>([]);
-  const [tareas, setTareas] = useState<Tarea[]>([]);
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const [c, p, f, t] = await Promise.all([
-          clientesStore.getAll(),
-          proyectosStore.getAll(),
-          finanzasStore.getAll(),
-          tareasStore.getAll(),
-        ]);
-        setClientes(c);
-        setProyectos(p);
-        setFinanzas(f);
-        setTareas(t);
-      } catch (error) {
-        console.error("Error fetching dashboard data:", error);
-      } finally {
-        setMounted(true);
-      }
-    };
-    fetchData();
-  }, []);
-
-  if (!mounted) {
+function Numero({ label, valor, detalle, href }: { label: string; valor: string; detalle: string; href: string }) {
     return (
-      <div className="space-y-6 animate-pulse">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          {[...Array(4)].map((_, i) => (
-            <div key={i} className="h-[130px] rounded-xl skeleton" />
-          ))}
-        </div>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="h-[300px] rounded-xl skeleton" />
-          <div className="h-[300px] rounded-xl skeleton" />
-        </div>
-      </div>
+        <Link href={href} className="rounded-2xl border border-border bg-card p-4 hover:border-primary/40 transition-colors min-w-0">
+            <p className="text-xs text-muted-foreground">{label}</p>
+            <p className="text-lg sm:text-xl font-extrabold text-foreground tabular-nums [overflow-wrap:anywhere]">{valor}</p>
+            <p className="text-[11px] text-muted-foreground">{detalle}</p>
+        </Link>
     );
-  }
+}
 
-  const ingresosMes = finanzas
-    .filter((f) => f.tipo === "ingreso")
-    .reduce((sum, f) => sum + f.monto, 0);
+export default function HoyPage() {
+    const [datos, setDatos] = useState<DatosHoy | null>(null);
+    const [fallaron, setFallaron] = useState<string[]>([]);
+    const hoy = hoyISO();
 
-  const proyectosActivos = proyectos.filter((p) => p.estado === "activo");
-  const leadsPorContactar = clientes.filter(
-    (c) => c.etapa === "contacto" || c.etapa === "investigando"
-  );
+    useEffect(() => {
+        leerHoy().then((r) => {
+            setDatos(r.datos);
+            setFallaron(r.fallaron);
+        });
+    }, []);
 
-  const priorityOrder = { alta: 1, media: 2, baja: 3 };
-  const tareasPendientes = tareas
-    .filter((t) => t.estado !== "completada")
-    .sort((a, b) => priorityOrder[a.prioridad] - priorityOrder[b.prioridad]);
+    const items = useMemo(() => (datos ? armarHoy(datos, hoy) : []), [datos, hoy]);
 
-  const proximosCobros = finanzas
-    .filter((f) => f.tipo === "ingreso" && daysFromNow(f.fecha_cobro) > 0 && daysFromNow(f.fecha_cobro) <= 30)
-    .sort((a, b) => new Date(a.fecha_cobro).getTime() - new Date(b.fecha_cobro).getTime());
+    if (!datos) {
+        return (
+            <div className="max-w-5xl mx-auto space-y-4 animate-pulse" aria-label="Cargando">
+                <div className="h-16 rounded-2xl skeleton" />
+                <div className="grid lg:grid-cols-2 gap-4">
+                    {[0, 1, 2, 3].map((i) => <div key={i} className="h-48 rounded-2xl skeleton" />)}
+                </div>
+            </div>
+        );
+    }
 
-  return (
-    <div className="space-y-6 animate-fade-in">
-      {/* Quick Actions */}
-      <div className="flex flex-wrap items-center gap-3 pb-2 border-b border-border/50">
-        <Link
-          href="/tareas?new=true"
-          className="flex items-center gap-2 px-4 py-2 text-sm font-medium bg-secondary text-foreground rounded-lg border border-border hover:bg-primary/10 hover:border-primary/30 hover:text-primary transition-all"
-        >
-          <CheckSquare className="w-4 h-4" />
-          Nueva Tarea
-        </Link>
-        <Link
-          href="/clientes?new=true"
-          className="flex items-center gap-2 px-4 py-2 text-sm font-medium bg-secondary text-foreground rounded-lg border border-border hover:bg-primary/10 hover:border-primary/30 hover:text-primary transition-all"
-        >
-          <UserPlus className="w-4 h-4" />
-          Nuevo Cliente
-        </Link>
-        <Link
-          href="/proyectos?new=true"
-          className="flex items-center gap-2 px-4 py-2 text-sm font-medium bg-secondary text-foreground rounded-lg border border-border hover:bg-primary/10 hover:border-primary/30 hover:text-primary transition-all"
-        >
-          <Briefcase className="w-4 h-4" />
-          Nuevo Proyecto
-        </Link>
-      </div>
+    const ritmo = ritmoDelDia(datos.prospectos, hoy);
+    const mes = resumenMes(datos.finanzas, hoy.slice(0, 7));
+    const pendientes = cobrosPendientes(datos.finanzas);
+    const vencidos = pendientes.filter((f) => f.fecha_cobro < hoy).length;
+    const activos = datos.abonos.filter((a) => a.estado === "activo").length;
+    const enCurso = datos.proyectos.filter((p) => p.estado === "activo" && !p.es_interno).length;
+    const urgentes = items.filter((i) => i.urgente).length;
+    const fecha = new Date().toLocaleDateString("es-AR", { weekday: "long", day: "numeric", month: "long" });
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <KPICard
-          title="Ingresos del Mes"
-          value={formatCurrency(ingresosMes)}
-          subtitle="Total facturado"
-          icon={DollarSign}
-          color="bg-emerald-500/20 text-emerald-400"
-          href="/finanzas"
-        />
-        <KPICard
-          title="Proyectos en Curso"
-          value={proyectosActivos.length}
-          subtitle={`${proyectos.length} totales`}
-          icon={FolderKanban}
-          color="bg-blue-500/20 text-blue-400"
-          href="/proyectos"
-        />
-        <KPICard
-          title="Leads por Contactar"
-          value={leadsPorContactar.length}
-          subtitle="Requieren atención"
-          icon={Users}
-          color="bg-amber-500/20 text-amber-400"
-          href="/clientes"
-        />
-        <KPICard
-          title="Tareas Pendientes"
-          value={tareasPendientes.length}
-          subtitle="Pendientes y En progreso"
-          icon={AlertCircle}
-          color="bg-rose-500/20 text-rose-400"
-          href="/tareas"
-        />
-      </div>
+    return (
+        <div className="max-w-5xl mx-auto space-y-5 animate-fade-in pb-16">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                <div>
+                    <p className="text-xs text-muted-foreground first-letter:uppercase">{fecha}</p>
+                    <h1 className="text-xl sm:text-2xl font-extrabold text-foreground">
+                        {items.length === 0 ? "No hay nada pendiente" : urgentes > 0 ? `${urgentes} ${urgentes === 1 ? "cosa" : "cosas"} para hacer ya` : "Lo de hoy"}
+                    </h1>
+                </div>
+                <div className="flex gap-2">
+                    {ACCIONES.map((a) => (
+                        <Link key={a.href} href={a.href} className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-border bg-card text-xs font-semibold text-foreground hover:border-primary/40">
+                            <a.icon className="w-3.5 h-3.5 shrink-0" /> {a.label}
+                        </Link>
+                    ))}
+                </div>
+            </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Pipeline Resumen */}
-        <div className="rounded-xl border border-border bg-card p-5">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-semibold text-foreground">Pipeline de Clientes</h3>
-            <Link
-              href="/clientes"
-              className="flex items-center gap-1 text-xs text-primary hover:underline"
-            >
-              Ver todos <ArrowUpRight className="w-3 h-3" />
-            </Link>
-          </div>
-          <div className="space-y-3">
-            {(["contacto", "investigando", "calificado", "contactado", "cotizado", "cliente_actual"] as const).map(
-              (etapa) => {
-                const count = clientes.filter((c) => c.etapa === etapa).length;
-                const total = clientes.length || 1;
-                return (
-                  <div key={etapa} className="flex items-center gap-3">
-                    <span
-                      className={cn(
-                        "text-xs px-2.5 py-1 rounded-full border font-medium w-[120px] text-center",
-                        ETAPA_COLORS[etapa]
-                      )}
-                    >
-                      {ETAPA_LABELS[etapa]}
-                    </span>
-                    <div className="flex-1 h-2 rounded-full bg-secondary overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-primary/60 transition-all duration-500"
-                        style={{ width: `${(count / total) * 100}%` }}
-                      />
-                    </div>
-                    <span className="text-sm font-semibold text-foreground w-6 text-right">
-                      {count}
-                    </span>
-                  </div>
-                );
-              }
+            {fallaron.length > 0 && (
+                <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>No se pudo leer: {fallaron.join(", ")}. Lo demás está completo. <Link href="/configuracion" className="underline">Ver qué falta configurar</Link></span>
+                </p>
             )}
-          </div>
-        </div>
 
-        {/* Próximos Cobros */}
-        <div className="rounded-xl border border-border bg-card p-5">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-semibold text-foreground">Próximos Cobros</h3>
-            <Link
-              href="/finanzas"
-              className="flex items-center gap-1 text-xs text-primary hover:underline"
-            >
-              Ver todos <ArrowUpRight className="w-3 h-3" />
-            </Link>
-          </div>
-          {proximosCobros.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-8 text-muted-foreground">
-              <TrendingUp className="w-10 h-10 mb-2 opacity-40" />
-              <p className="text-sm">No hay cobros pendientes</p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {proximosCobros.map((f) => (
-                <div
-                  key={f.id}
-                  className="flex items-center gap-3 p-3 rounded-lg bg-secondary/50 border border-border"
-                >
-                  <div className="flex items-center justify-center w-10 h-10 rounded-lg bg-emerald-500/10">
-                    <Clock className="w-4 h-4 text-emerald-400" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-foreground truncate">
-                      {f.descripcion}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      {formatDate(f.fecha_cobro)} · en {daysFromNow(f.fecha_cobro)} días
-                    </p>
-                  </div>
-                  <span className="text-sm font-bold text-emerald-400">
-                    {formatCurrency(f.monto)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+            {/* Mensajes nuevos: cuántos van de los que tocan hoy */}
+            <section className="grid grid-cols-3 gap-2 sm:gap-3">
+                {ritmo.map((r) => (
+                    <Link key={r.sistema} href={r.href} className="rounded-2xl border border-border bg-card p-3 sm:p-4 hover:border-primary/40 transition-colors space-y-2 min-w-0">
+                        <p className="text-xs font-semibold text-muted-foreground truncate">{r.label}</p>
+                        <p className="text-lg font-extrabold text-foreground tabular-nums">
+                            {r.enviados}<span className="text-sm text-muted-foreground font-semibold"> / {r.cuota}</span>
+                        </p>
+                        <div className="h-1.5 rounded-full bg-secondary overflow-hidden">
+                            <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, (r.enviados / r.cuota) * 100)}%` }} />
+                        </div>
+                        <p className="text-[10px] sm:text-[11px] text-muted-foreground">{r.enviados >= r.cuota ? "Listo por hoy" : "mensajes nuevos"}</p>
+                    </Link>
+                ))}
+            </section>
 
-      {/* Tareas Pendientes */}
-      <div className="rounded-xl border border-border bg-card p-5">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-semibold text-foreground">Tareas Pendientes</h3>
-          <Link
-            href="/tareas"
-            className="flex items-center gap-1 text-xs text-primary hover:underline"
-          >
-            Administrar <ArrowUpRight className="w-3 h-3" />
-          </Link>
-        </div>
-        {tareasPendientes.length === 0 ? (
-          <p className="text-sm text-muted-foreground py-4">No hay tareas pendientes 🎉</p>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[350px] overflow-y-auto pr-2 custom-scrollbar">
-            {tareasPendientes.map((t) => (
-              <div
-                key={t.id}
-                className="p-3 rounded-lg bg-secondary/50 border border-border card-hover"
-              >
-                <div className="flex items-start justify-between mb-2">
-                  <span
-                    className={cn(
-                      "text-[10px] px-2 py-0.5 rounded-full border font-medium uppercase tracking-wider",
-                      PRIORIDAD_COLORS[t.prioridad]
-                    )}
-                  >
-                    {t.prioridad}
-                  </span>
-                  <span className="text-[10px] text-muted-foreground uppercase">
-                    {t.categoria}
-                  </span>
+            {items.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-border p-10 text-center space-y-2">
+                    <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-400" />
+                    <p className="text-sm text-muted-foreground">Nadie espera respuesta y no hay cobros ni entregas para hoy.</p>
                 </div>
-                <p className="text-sm font-medium text-foreground">{t.titulo}</p>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
+            ) : (
+                <div className="grid lg:grid-cols-2 gap-4 items-start">
+                    {ORDEN_GRUPOS.map((g) => {
+                        const suyos = items.filter((i) => i.grupo === g);
+                        return suyos.length > 0 && <Grupo key={g} titulo={GRUPO_LABELS[g]} items={suyos} />;
+                    })}
+                </div>
+            )}
+
+            <section className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+                <Numero label="Cobrado este mes" valor={textoMontos(mes.cobrado)} detalle={`Gastos: ${textoMontos(mes.gastos)}`} href="/finanzas" />
+                <Numero label="Por cobrar" valor={textoMontos(sumar(pendientes))} detalle={vencidos ? `${vencidos} vencido${vencidos > 1 ? "s" : ""}` : "Nada vencido"} href="/finanzas" />
+                <Numero label="Abonos por mes" valor={textoMontos(ingresoMensual(datos.abonos), "ARS")} detalle={`${activos} activo${activos === 1 ? "" : "s"}`} href="/abonos" />
+                <Numero label="Proyectos en curso" valor={String(enCurso)} detalle="de clientes" href="/proyectos" />
+            </section>
+        </div>
+    );
 }

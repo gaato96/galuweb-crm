@@ -1,5 +1,6 @@
 "use client";
 
+import { CierreVenta } from "@/components/prospeccion/cierre-venta";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
@@ -342,16 +343,8 @@ export default function ProspeccionPage() {
         toast.success("Prospecto eliminado");
     };
 
-    const convertirCliente = async (p: Prospecto) => {
-        try {
-            const cliente = await prospectosStore.convertirACliente(p);
-            await cargar();
-            setSeleccionado(null);
-            toast.success(`${cliente.nombre} pasó al pipeline de clientes`);
-        } catch (e) {
-            toast.error(mensajeError(e));
-        }
-    };
+    /** El que compró: se abre el cierre de venta. */
+    const [vendido, setVendido] = useState<Prospecto | null>(null);
 
     /** Un solo lugar para reportar el resultado, con el detalle de lo que no entró. */
     const reportarImportacion = (r: ResultadoImportacion, sufijo: string) => {
@@ -1061,13 +1054,20 @@ export default function ProspeccionPage() {
             )}
 
             {/* Modales */}
+            {vendido && (
+                <CierreVenta
+                    p={vendido}
+                    onCerrar={() => setVendido(null)}
+                    onListo={() => { setSeleccionado(null); cargar(); }}
+                />
+            )}
             {seleccionado && (
                 <ProspectoModal
                     prospecto={seleccionado}
                     universo={prospectos}
                     onGuardar={(cambios) => guardar(seleccionado.id, cambios)}
                     onEliminar={() => eliminar(seleccionado.id)}
-                    onConvertirCliente={() => convertirCliente(seleccionado)}
+                    onConvertirCliente={async () => setVendido(seleccionado)}
                     onCerrar={() => setSeleccionado(null)}
                     navegacion={
                         indiceSeleccionado >= 0

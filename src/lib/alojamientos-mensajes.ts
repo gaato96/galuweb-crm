@@ -15,7 +15,9 @@
 // ============================================================
 
 import type { Prospecto } from "./types";
-import { OPCIONES_COMUNES, mensajeComun, type OpcionRespuesta, type TextosSistema } from "./respuestas";
+import { prospectoVacio } from "./prospeccion";
+import { conTexto, configVentas, editable, type MensajeEditable, type Variables } from "./config-mensajes";
+import { COMUNES_EDITABLES, OPCIONES_COMUNES, mensajeComun, type OpcionRespuesta, type TextosSistema } from "./respuestas";
 
 export const ALOJ_REMITENTE = "Gastón";
 export const ALOJ_CIUDAD = "Tucumán";
@@ -26,8 +28,10 @@ export const ALOJ_CIUDAD = "Tucumán";
  */
 export const DEMO_ALOJAMIENTO = "https://galuweb.com/niebla-alta";
 
-/** Lo que se dice si preguntan el precio. A confirmar por Gastón. */
+/** El precio si no se cargó otro en Configuración. */
 export const PRECIO_PAGINA = "$290.000";
+
+export const precioAloj = () => configVentas().precios.alojamientos || PRECIO_PAGINA;
 
 export type PasoMensajeAloj = "primer_contacto" | "fu1" | "fu2" | "recepcion" | "pedir_datos" | "precio" | "no_interesa";
 
@@ -149,7 +153,28 @@ function lineaGoogle(p: Prospecto): string {
         : `Vi ${nombre} en Google, tienen ${r.toLocaleString("es-AR")} reseñas`;
 }
 
+function variablesAloj(p: Prospecto): Variables {
+    return {
+        google: lineaGoogle(p),
+        negocio: nombreAloj(p.negocio),
+        nombre: (p.contacto_nombre || "").trim().split(/\s+/)[0],
+        demo: DEMO_ALOJAMIENTO,
+        precio: precioAloj(),
+    };
+}
+
+/** El primer mensaje cambia según cómo lo encuentran en Google: cada versión se edita aparte. */
+function claveAloj(paso: PasoMensajeAloj, p: Prospecto): string {
+    if (paso !== "primer_contacto") return `alojamientos.${paso}`;
+    return `alojamientos.primer_contacto.${bookingConfirmado(p) ? "booking" : enBooking(p) ? "plataformas" : "directo"}`;
+}
+
+/** El texto editado en Configuración, o el que trae el código. */
 export function generarMensajeAloj(paso: PasoMensajeAloj, p: Prospecto): string {
+    return conTexto(claveAloj(paso, p), variablesAloj(p), () => mensajeBaseAloj(paso, p));
+}
+
+function mensajeBaseAloj(paso: PasoMensajeAloj, p: Prospecto): string {
     if (paso === "primer_contacto") {
         const problema = bookingConfirmado(p)
             ? `pero si alguien toca "Sitio web" no encuentra nada, y para reservar Google lo manda a Booking.`
@@ -207,7 +232,7 @@ Para armar la tuya pasame unas fotos, las cabañas o habitaciones con lo que inc
         const demo = DEMO_ALOJAMIENTO ? `
 
 Mirá cómo queda una de ejemplo: ${DEMO_ALOJAMIENTO}` : "";
-        return `Es un solo pago de ${PRECIO_PAGINA}, la mitad para arrancar y la otra mitad cuando ya está andando. No hay comisión por reserva: lo que te paguen es todo tuyo.${demo}`;
+        return `Es un solo pago de ${precioAloj()}, la mitad para arrancar y la otra mitad cuando ya está andando. No hay comisión por reserva: lo que te paguen es todo tuyo.${demo}`;
     }
 
     // Sin presión, pero con la demo: si un día le interesa, ya sabe cómo queda.
@@ -227,6 +252,7 @@ export const OPCIONES_ALOJ: OpcionRespuesta[] = [
 ];
 
 export const TEXTOS_ALOJ: TextosSistema = {
+    sistema: "alojamientos",
     que: "la página de reservas",
     demo: DEMO_ALOJAMIENTO,
     oferta: "Si querés te armo una con sus fotos, así la ven funcionando antes de decidir.",
@@ -240,4 +266,21 @@ const PASO_DE_OPCION: Partial<Record<OpcionRespuesta["id"], PasoMensajeAloj>> = 
 export function responderAloj(id: OpcionRespuesta["id"], p: Prospecto, fecha?: string): string {
     const paso = PASO_DE_OPCION[id];
     return paso ? generarMensajeAloj(paso, p) : mensajeComun(id, p, TEXTOS_ALOJ, fecha);
+}
+
+/** Todos los mensajes, para editarlos en Configuración. */
+export function editablesAloj(): MensajeEditable[] {
+    const p = { ...prospectoVacio("alojamientos"), negocio: "Cabañas Los Pinos", contacto_nombre: "Marta", reviews_count: 312, rating: 4.8 } as Prospecto;
+    const vars = variablesAloj(p);
+    const uno = (paso: PasoMensajeAloj, label = PASO_ALOJ_LABELS[paso], notas = "") => {
+        const x = { ...p, notas };
+        return editable(claveAloj(paso, x), label, mensajeBaseAloj(paso, x), vars);
+    };
+    return [
+        uno("primer_contacto", "Primer mensaje: está en Booking", "En Booking"),
+        uno("primer_contacto", "Primer mensaje: está en otras plataformas", "En plataformas"),
+        uno("primer_contacto", "Primer mensaje: no está en ninguna"),
+        uno("fu1"), uno("fu2"), uno("pedir_datos"), uno("precio"), uno("recepcion"), uno("no_interesa"),
+        ...COMUNES_EDITABLES(p, TEXTOS_ALOJ),
+    ];
 }

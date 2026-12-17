@@ -4,15 +4,16 @@ import { useEffect, useState, Suspense, useRef, useCallback } from "react";
 import { useSearchParams } from "next/navigation";
 import {
     Plus, Trash2, X, FileText, Sparkles, Upload, Link as LinkIcon,
-    Code2, Globe, Download, ChevronDown, ChevronUp, AlignLeft, Archive, Pencil, Calculator
+    Code2, Globe, Download, ChevronDown, ChevronUp, AlignLeft, Archive, Pencil, Calculator, Send, Eye
 } from "lucide-react";
 import { cn, formatCurrency, formatDate, hoyISO } from "@/lib/utils";
-import { cotizacionesStore, clientesStore, storageStore } from "@/lib/store";
+import { cotizacionesStore, clientesStore, mensajeError, storageStore } from "@/lib/store";
+import { telefonoAWhatsapp } from "@/lib/prospeccion";
 import { CotizacionPDFTemplate } from "@/components/cotizacion-pdf-template";
 import type {
     Cotizacion, CotizacionItem, EstadoCotizacion, Cliente,
     EspecificacionesWebApp, TipoCotizacion, SeccionesPDF,
-    BriefingCotizacion, PlanPagoItem
+    BriefingCotizacion, Moneda, PlanPagoItem
 } from "@/lib/types";
 import {
     CAMPOS_BRIEFING, briefingVacio, faltantesDelBriefing, faltantesParaEstimar,
@@ -293,6 +294,7 @@ function CotizacionesContent() {
     const [planPago, setPlanPago] = useState<PlanPagoItem[]>([]);
     const [fechaEmision, setFechaEmision] = useState(hoyISO());
     const [validezDias, setValidezDias] = useState(15);
+    const [moneda, setMoneda] = useState<Moneda>("USD");
     const [generando, setGenerando] = useState(false);
     const [estimando, setEstimando] = useState(false);
     const [estimacion, setEstimacion] = useState<EstimacionPrecio | null>(null);
@@ -384,6 +386,7 @@ function CotizacionesContent() {
             plan_pago: planPago.filter((t) => t.cuando.trim()),
             fecha_emision: fechaEmision,
             validez_dias: validezDias,
+            moneda,
         };
         try {
             if (editId) {
@@ -413,6 +416,7 @@ function CotizacionesContent() {
         setPlanPago(q.plan_pago || []);
         setFechaEmision(q.fecha_emision || q.created_at.slice(0, 10));
         setValidezDias(q.validez_dias ?? 15);
+        setMoneda(q.moneda || "USD");
         setResumenInterno("");
         setEstimacion(null);
         setGenerado(Boolean(q.secciones_pdf));
@@ -433,6 +437,7 @@ function CotizacionesContent() {
         setPlanPago([]);
         setFechaEmision(hoyISO());
         setValidezDias(15);
+        setMoneda("USD");
         setResumenInterno("");
         setGenerado(false);
         setEditId(null);
@@ -526,6 +531,27 @@ function CotizacionesContent() {
         } catch { toast.error("Error al actualizar estado"); }
     };
 
+    /** Crea el link (una sola vez), la marca como enviada y abre WhatsApp con el mensaje listo. */
+    const mandarLink = async (q: Cotizacion, cliente: Cliente) => {
+        try {
+            const token = q.token_publico || crypto.randomUUID().replace(/-/g, "");
+            if (!q.token_publico || q.estado === "borrador") {
+                await cotizacionesStore.update(q.id, { token_publico: token, ...(q.estado === "borrador" ? { estado: "enviada" as const } : {}) });
+            }
+            const link = `${window.location.origin}/c/${token}`;
+            const nombre = cliente.nombre.trim().split(/\s+/)[0];
+            const texto = `Hola ${nombre}! Te paso la propuesta: ${link}\n\nMirala tranquilo. Si te cierra la aceptás desde ahí mismo, y cualquier duda me preguntás.`;
+            await navigator.clipboard.writeText(link).catch(() => {});
+            const tel = telefonoAWhatsapp(cliente.tel || "");
+            if (tel) window.open(`https://wa.me/${tel}?text=${encodeURIComponent(texto)}`, "_blank", "noopener");
+            toast.success(tel ? "Link copiado y WhatsApp abierto con el mensaje" : "Link copiado: este cliente no tiene teléfono cargado");
+            await reload();
+        } catch (e) {
+            const m = mensajeError(e);
+            toast.error(/token_publico/.test(m) ? "Falta correr la migración de los módulos nuevos (mirá Configuración)" : `No se pudo crear el link: ${m}`, { duration: 8000 });
+        }
+    };
+
     const deleteCotizacion = async (id: string) => {
         if (!confirm("¿Seguro que deseas eliminar esta cotización?")) return;
         try {
@@ -576,7 +602,14 @@ function CotizacionesContent() {
                     </select>
 
                     {/* Fecha y validez: salen impresas en el PDF */}
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="grid grid-cols-3 gap-3">
+                        <div>
+                            <label className="text-xs font-medium text-muted-foreground" htmlFor="cot-moneda">Moneda</label>
+                            <select id="cot-moneda" value={moneda} onChange={(e) => setMoneda(e.target.value as Moneda)} className="w-full mt-1 h-9 px-2 rounded-lg bg-secondary border border-border text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50">
+                                <option value="USD">Dólares</option>
+                                <option value="ARS">Pesos</option>
+                            </select>
+                        </div>
                         <div>
                             <label className="text-xs font-medium text-muted-foreground">Fecha de emisión</label>
                             <input type="date" value={fechaEmision} onChange={(e) => setFechaEmision(e.target.value)} className="w-full mt-1 h-9 px-3 rounded-lg bg-secondary border border-border text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50" />
@@ -764,7 +797,7 @@ function CotizacionesContent() {
 
                     <div className="flex items-center justify-between p-3 rounded-lg bg-primary/5 border border-primary/20">
                         <span className="text-sm font-medium text-foreground">Total</span>
-                        <span className="text-lg font-bold text-primary">{formatCurrency(total)}</span>
+                        <span className="text-lg font-bold text-primary">{formatCurrency(total, moneda)}</span>
                     </div>
 
                     {/* Plan de pago: el PDF lo dibuja como tarjetas en Términos */}
@@ -775,7 +808,7 @@ function CotizacionesContent() {
                                 <span className={cn("text-[11px] font-medium", totalPlan === total ? "text-emerald-400" : "text-amber-400")}>
                                     {totalPlan === total
                                         ? "Suma el total"
-                                        : `Los tramos suman ${formatCurrency(totalPlan)} y el total es ${formatCurrency(total)}`}
+                                        : `Los tramos suman ${formatCurrency(totalPlan, moneda)} y el total es ${formatCurrency(total, moneda)}`}
                                 </span>
                             )}
                         </div>
@@ -875,7 +908,7 @@ function CotizacionesContent() {
                                 </div>
                                 <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
                                     <span className={cn("text-[10px] px-2.5 py-1 rounded-full border font-medium capitalize", ESTADO_BADGE[q.estado])}>{q.estado}</span>
-                                    <span className="text-sm sm:text-base font-black text-foreground">{formatCurrency(q.total)}</span>
+                                    <span className="text-sm sm:text-base font-black text-foreground">{formatCurrency(Number(q.total), q.moneda)}</span>
                                 </div>
                             </div>
 
@@ -893,10 +926,22 @@ function CotizacionesContent() {
                                 {q.items.map((item, i) => (
                                     <div key={i} className="flex justify-between text-xs px-2.5 py-1.5 rounded-xl bg-secondary/40 border border-border/50">
                                         <span className="text-muted-foreground truncate mr-2">{item.descripcion}</span>
-                                        <span className="text-foreground font-semibold shrink-0">{formatCurrency(item.precio)}</span>
+                                        <span className="text-foreground font-semibold shrink-0">{formatCurrency(Number(item.precio), q.moneda)}</span>
                                     </div>
                                 ))}
                             </div>
+
+                            {/* Qué hizo el cliente con el link */}
+                            {q.token_publico && (
+                                <div className="rounded-xl bg-secondary/40 border border-border/50 px-3 py-2 text-xs text-muted-foreground space-y-1">
+                                    <p className={cn(q.aceptada_at && "text-emerald-300 font-bold")}>
+                                        {q.aceptada_at
+                                            ? `La aceptó ${q.aceptada_por} el ${formatDate(q.aceptada_at)}`
+                                            : q.vista_at ? `La abrió ${q.vistas} ${q.vistas === 1 ? "vez" : "veces"}, la última el ${formatDate(q.vista_at)}` : "Todavía no la abrió"}
+                                    </p>
+                                    {q.respuesta_cliente && <p className="text-foreground whitespace-pre-line [overflow-wrap:anywhere]">{q.respuesta_cliente}</p>}
+                                </div>
+                            )}
 
                             {/* Actions */}
                             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 pt-2 border-t border-border/50">
@@ -913,6 +958,16 @@ function CotizacionesContent() {
                                     {q.pdf_url && (
                                         <a href={q.pdf_url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sky-500/10 border border-sky-500/20 text-sky-400 text-xs font-semibold hover:bg-sky-500/20">
                                             <LinkIcon className="w-3.5 h-3.5" /> Ver PDF adjunto
+                                        </a>
+                                    )}
+                                    {["borrador", "enviada", "aceptada"].includes(q.estado) && (
+                                        <button onClick={() => mandarLink(q, cliente)} className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold">
+                                            <Send className="w-3.5 h-3.5" /> {q.token_publico ? "Mandar el link de nuevo" : "Mandar por link"}
+                                        </button>
+                                    )}
+                                    {q.token_publico && (
+                                        <a href={`/c/${q.token_publico}`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-border text-muted-foreground text-xs font-semibold">
+                                            <Eye className="w-3.5 h-3.5" /> Ver como cliente
                                         </a>
                                     )}
                                     {/* PDF Download */}

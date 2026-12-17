@@ -11,18 +11,18 @@ import {
     cotizacionesStore, logsProyectoStore, solicitudesStore,
 } from "./store";
 import type {
-    Cliente, EsperaCliente, FaseProyecto, Proyecto, SolicitudProyecto, Tarea, TareaPlantilla, TipoProyecto,
+    Cliente, EsperaCliente, Moneda, FaseProyecto, Proyecto, SolicitudProyecto, Tarea, TareaPlantilla, TipoProyecto,
 } from "./types";
 import {
-    aISO, briefPlantilla, correrFases, diasDeEspera, fasesIniciales, generarPlanCobro, inicioDelProyecto,
+    briefPlantilla, correrFases, diasDeEspera, fasesIniciales, generarPlanCobro, inicioDelProyecto,
     planEsperas, sumarDias, tareasParaFase, tareasPlantillaDeFase,
 } from "./proyecto-gestion";
 import { fasesDe } from "./proyectos-estado";
-import { slugify } from "./utils";
+import { hoyISO, slugify } from "./utils";
 
 export async function registrarLog(proyectoId: string, titulo: string, descripcion = ""): Promise<void> {
     try {
-        await logsProyectoStore.create({ proyecto_id: proyectoId, titulo, descripcion, fecha: aISO(new Date()) });
+        await logsProyectoStore.create({ proyecto_id: proyectoId, titulo, descripcion, fecha: hoyISO() });
     } catch (e) {
         console.error("No se pudo registrar la novedad:", e);
     }
@@ -36,6 +36,7 @@ export interface NuevoProyectoInput {
     fecha_inicio: string;
     fecha_entrega: string | null;
     monto_total: number;
+    moneda?: Moneda;
     cotizacion_id: string | null;
     plan: { anticipoPct: number; cuotas: number; fechaPrimerCobro: string; anticipoCobrado: boolean } | null;
     cargarChecklist: boolean;
@@ -70,6 +71,7 @@ export async function crearProyectoCompleto(input: NuevoProyectoInput): Promise<
         fecha_inicio: input.fecha_inicio || null,
         fecha_entrega: input.fecha_entrega || null,
         monto_total: input.monto_total || 0,
+        moneda: input.moneda || "USD",
         cotizacion_id: input.cotizacion_id,
         links: [],
         brief: briefPlantilla(input.tipo_proyecto),
@@ -82,6 +84,7 @@ export async function crearProyectoCompleto(input: NuevoProyectoInput): Promise<
                 proyectoId: proyecto.id,
                 nombreProyecto: proyecto.nombre,
                 monto: input.monto_total,
+                moneda: input.moneda || "USD",
                 ...input.plan,
             });
             cobros = (await finanzasStore.createBulk(filas)).length;
@@ -173,7 +176,7 @@ async function correrTareas(proyecto: Proyecto, dias: number): Promise<void> {
 export async function sincronizarEsperas(
     proyectoId: string,
     editar?: (esperas: EsperaCliente[]) => EsperaCliente[],
-    hoy: string = aISO(new Date())
+    hoy: string = hoyISO()
 ): Promise<ResultadoEsperas | null> {
     const proyecto = await proyectosStore.getById(proyectoId);
     if (!proyecto) return null;

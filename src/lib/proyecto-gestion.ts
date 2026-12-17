@@ -7,7 +7,7 @@
 import type {
     BriefPregunta, BriefProyecto, BriefSeccion, Cliente, EsperaCliente, FaseProyecto, Finanza,
     FormularioProyecto, Proyecto, SolicitudProyecto, Tarea, TipoPreguntaBrief, TipoProyecto, TareaPlantilla,
-    CategoriaTarea, Prioridad,
+    CategoriaTarea, Prioridad, Moneda,
 } from "./types";
 import { FASES_POR_TIPO, TIPO_PROYECTO_LABELS } from "./types";
 
@@ -346,6 +346,7 @@ export function textoDiasFase(fase: FaseProyecto, hoy: string = aISO(new Date())
 // ─────────────────────────────────────────────────────────────
 
 export interface PlanCobroInput {
+    moneda?: Moneda;
     proyectoId: string;
     nombreProyecto: string;
     monto: number;
@@ -385,6 +386,7 @@ export function generarPlanCobro(input: PlanCobroInput): Omit<Finanza, "id" | "c
         return {
             proyecto_id: proyectoId,
             monto: p.monto,
+            moneda: input.moneda || "USD",
             tipo: "ingreso" as const,
             descripcion: `${nombreProyecto} — ${p.etiqueta}`,
             cuotas_totales: pagos.length,
@@ -870,4 +872,17 @@ export function normalizarTareasIA(raw: unknown): TareaPlantilla[] {
         })
         .filter((t): t is TareaPlantilla => t !== null)
         .slice(0, 12);
+}
+
+/** Aplica las respuestas locales sobre la versión más nueva del brief (por si la agencia editó preguntas). */
+export function aplicarRespuestas<T extends BriefProyecto>(base: T, local: BriefProyecto): T {
+    const resp = new Map<string, BriefPregunta["respuesta"]>();
+    local.secciones.forEach((s) => s.preguntas.forEach((q) => { if (q.respuesta !== undefined) resp.set(q.id, q.respuesta); }));
+    return {
+        ...base,
+        estado: local.estado,
+        completado_at: local.completado_at,
+        actualizado_at: new Date().toISOString(),
+        secciones: base.secciones.map((s) => ({ ...s, preguntas: s.preguntas.map((q) => (resp.has(q.id) ? { ...q, respuesta: resp.get(q.id) } : q)) })),
+    };
 }

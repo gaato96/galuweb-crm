@@ -7,7 +7,7 @@ import {
     FolderOpen, BookOpen, ScrollText, Pencil, CalendarClock, AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { cn, formatCurrency, formatDate } from "@/lib/utils";
+import { cn, formatCurrency, formatDate, hoyISO } from "@/lib/utils";
 import {
     proyectosStore, tareasStore, clientesStore, logsProyectoStore, storageStore, finanzasStore,
     archivosProyectoStore, solicitudesStore, mensajeError,
@@ -135,7 +135,9 @@ export default function ProyectoDetailPage() {
 
     const guardarProyecto = async (data: Partial<Proyecto>, mensaje?: string): Promise<boolean> => {
         try {
-            const actualizado = await proyectosStore.update(proyecto.id, data);
+            // Al finalizarlo arranca la posventa: se guarda el día, una sola vez.
+            const cierra = data.estado === "finalizado" && proyecto.estado !== "finalizado";
+            const actualizado = await proyectosStore.update(proyecto.id, cierra ? { ...data, fecha_cierre: hoyISO() } : data);
             setProyecto(actualizado);
             if (data.cliente_id !== undefined && data.cliente_id !== proyecto.cliente_id) {
                 setCliente(actualizado.cliente_id ? await clientesStore.getById(actualizado.cliente_id) : null);
@@ -237,7 +239,7 @@ export default function ProyectoDetailPage() {
                         </div>
                         <p className="text-xs text-muted-foreground truncate">
                             {cliente ? cliente.nombre : "Sin cliente"} · <strong className="text-foreground/80">{TIPO_PROYECTO_LABELS[proyecto.tipo_proyecto]}</strong>
-                            {Number(proyecto.monto_total) > 0 && <> · {formatCurrency(Number(proyecto.monto_total))}</>}
+                            {Number(proyecto.monto_total) > 0 && <> · {formatCurrency(Number(proyecto.monto_total), proyecto.moneda)}</>}
                         </p>
                     </div>
                 </div>

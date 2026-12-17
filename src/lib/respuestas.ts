@@ -17,6 +17,7 @@
 
 import type { Prospecto, SeguimientoRespuesta, TipoRespuesta } from "./types";
 import { diasDesde, normalizarEscaneo } from "./prospeccion";
+import { conTexto, editable, type MensajeEditable, type SistemaConfig, type Variables } from "./config-mensajes";
 import { hoyISO } from "./utils";
 
 /** A los cuántos días del seguimiento, sin respuesta, se cierra. */
@@ -183,6 +184,7 @@ export const cambiosContesto = (): Partial<Prospecto> => ({ estado: "respondio",
 // ─── Los mensajes que son iguales en los tres ────────────────
 
 export interface TextosSistema {
+    sistema: SistemaConfig;
     /** "la página de reservas", "el menú online", "la página de turnos". */
     que: string;
     /** El link de ejemplo (o el suyo, si ya está armado). Vacío = no se nombra. */
@@ -197,6 +199,14 @@ const nombreDe = (p: Prospecto) => (p.contacto_nombre || "").trim().split(/\s+/)
 
 /** Lo que se le responde en el momento. Los pasos propios de cada sistema los escribe su módulo. */
 export function mensajeComun(id: OpcionRespuesta["id"], p: Prospecto, t: TextosSistema, fecha?: string): string {
+    return conTexto(`${t.sistema}.${id}`, variablesComunes(p, t, fecha), () => mensajeComunBase(id, p, t, fecha));
+}
+
+function variablesComunes(p: Prospecto, t: TextosSistema, fecha?: string): Variables {
+    return { nombre: nombreDe(p), demo: t.demo, producto: t.que, fecha: fecha ? fechaHablada(fecha) : "más adelante" };
+}
+
+function mensajeComunBase(id: OpcionRespuesta["id"], p: Prospecto, t: TextosSistema, fecha?: string): string {
     const n = nombreDe(p);
     const conNombre = n ? `, ${n}` : "";
     const demo = t.demo ? `\n\nTe dejo el ejemplo para que lo tengas a mano: ${t.demo}` : "";
@@ -208,10 +218,15 @@ export function mensajeComun(id: OpcionRespuesta["id"], p: Prospecto, t: TextosS
 
 /** El mensaje del día que vuelve a aparecer en Seguir, según lo que había dicho. */
 export function mensajeSeguimiento(p: Prospecto, t: TextosSistema): string {
+    const tipo = seguimientoDe(p)?.tipo ?? "precio";
+    return conTexto(`${t.sistema}.seguir.${tipo}`, variablesComunes(p, t), () => mensajeSeguimientoBase(tipo, p, t));
+}
+
+function mensajeSeguimientoBase(tipo: TipoRespuesta, p: Prospecto, t: TextosSistema): string {
     const n = nombreDe(p);
     const hola = n ? `Hola ${n}! Cómo va?` : "Hola! Cómo va?";
     const demo = t.demo ? `\n\nTe dejo de nuevo el ejemplo: ${t.demo}` : "";
-    switch (seguimientoDe(p)?.tipo) {
+    switch (tipo) {
         case "interesa":
         case "dueno":
             return `${hola} ${t.fuInteresa}`;
@@ -234,4 +249,24 @@ export function mensajeSeguimiento(p: Prospecto, t: TextosSistema): string {
         default:
             return `${hola} Te escribo por ${t.que}, ¿pudiste pensarlo? ${t.oferta}`;
     }
+}
+
+/** Los mensajes compartidos de un sistema, para editarlos en Configuración. */
+export function COMUNES_EDITABLES(p: Prospecto, t: TextosSistema): MensajeEditable[] {
+    const fecha = sumarDias(hoyISO(), 90);
+    const vars = variablesComunes(p, t, fecha);
+    const comun = (id: OpcionRespuesta["id"], label: string) => editable(`${t.sistema}.${id}`, label, mensajeComunBase(id, p, t, fecha), vars);
+    const seguir = (tipo: TipoRespuesta, label: string) =>
+        editable(`${t.sistema}.seguir.${tipo}`, `Seguimiento: ${label}`, mensajeSeguimientoBase(tipo, p, t), { ...vars, fecha: "" });
+    return [
+        comun("pensar", "Lo va a pensar"),
+        comun("mas_adelante", "Más adelante"),
+        comun("no_siguio", "Le interesó pero no siguió"),
+        seguir("interesa", "dijo que le interesa"),
+        seguir("precio", "preguntó el precio"),
+        seguir("pensar", "lo iba a pensar"),
+        seguir("recepcion", "contestó otra persona"),
+        seguir("mas_adelante", "pidió que le escribas más adelante"),
+        seguir("retomar", "no había seguido"),
+    ];
 }

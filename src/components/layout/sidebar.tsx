@@ -10,17 +10,18 @@ import {
     CheckSquare,
     FileText,
     DollarSign,
-    ClipboardList,
     Megaphone,
-    BookOpen,
     ChevronLeft,
     Server,
     LifeBuoy,
     Lightbulb,
     Repeat,
     Rocket,
-    Compass,
-    Target
+    Target,
+    BarChart3,
+    HeartHandshake,
+    Repeat2,
+    Settings
 } from "lucide-react";
 import { useState } from "react";
 
@@ -32,37 +33,43 @@ export interface NavGroup {
 export const NAV_GROUPS: NavGroup[] = [
     {
         items: [
-            { label: "Dashboard", href: "/", icon: LayoutDashboard },
-            { label: "Ideas", href: "/ideas", icon: Lightbulb },
+            { label: "Hoy", href: "/", icon: LayoutDashboard },
+            { label: "Tareas", href: "/tareas", icon: CheckSquare },
         ]
     },
     {
-        title: "MIS PROYECTOS & HÁBITOS",
+        title: "VENDER",
         items: [
-            { label: "Mis Proyectos", href: "/mis-proyectos", icon: Rocket },
-            { label: "Rutinas / Hábitos", href: "/rutinas", icon: Repeat },
+            { label: "Prospección", href: "/prospeccion", icon: Target },
+            { label: "Cotizaciones", href: "/cotizaciones", icon: FileText },
+            { label: "Métricas", href: "/metricas", icon: BarChart3 },
         ]
     },
     {
         title: "CLIENTES",
         items: [
             { label: "Clientes", href: "/clientes", icon: Users },
-            { label: "Prospección", href: "/prospeccion", icon: Target },
-            { label: "Scraper Leads", href: "/scraper", icon: Compass },
-            { label: "Proyectos Clientes", href: "/proyectos", icon: FolderKanban },
-            { label: "Cotizaciones", href: "/cotizaciones", icon: FileText },
-            { label: "Briefs", href: "/briefs", icon: ClipboardList },
+            { label: "Proyectos", href: "/proyectos", icon: FolderKanban },
+            { label: "Posventa", href: "/posventa", icon: HeartHandshake },
             { label: "Tickets", href: "/tickets", icon: LifeBuoy },
+            { label: "Dominios y hosting", href: "/infraestructura", icon: Server },
         ]
     },
     {
-        title: "OPERATIVA & GESTIÓN",
+        title: "PLATA",
         items: [
-            { label: "Tareas", href: "/tareas", icon: CheckSquare },
             { label: "Finanzas", href: "/finanzas", icon: DollarSign },
-            { label: "Infraestructura", href: "/infraestructura", icon: Server },
+            { label: "Abonos", href: "/abonos", icon: Repeat2 },
+        ]
+    },
+    {
+        title: "LO MÍO",
+        items: [
+            { label: "Mis proyectos", href: "/mis-proyectos", icon: Rocket },
+            { label: "Rutinas", href: "/rutinas", icon: Repeat },
+            { label: "Ideas", href: "/ideas", icon: Lightbulb },
             { label: "Marketing", href: "/marketing", icon: Megaphone },
-            { label: "Recursos", href: "/recursos", icon: BookOpen },
+            { label: "Configuración", href: "/configuracion", icon: Settings },
         ]
     }
 ];

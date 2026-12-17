@@ -8,15 +8,13 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import {
-    proyectosStore, clientesStore, ticketsStore, archivosProyectoStore, solicitudesStore,
-    storageStore, logsProyectoStore, mensajeError,
-} from "@/lib/store";
-import { aISO, diasDeEspera, diasEntre, esLogInterno, fechaCorta, infoPlazo, inicioDelProyecto, progresoBrief } from "@/lib/proyecto-gestion";
+import { mensajeError } from "@/lib/store";
+import { portalApi } from "@/lib/portal-api";
+import { aISO, diasDeEspera, diasEntre, fechaCorta, infoPlazo, inicioDelProyecto, progresoBrief } from "@/lib/proyecto-gestion";
 import { fasesDe } from "@/lib/proyectos-estado";
 import type { ArchivoProyecto, BriefProyecto, CategoriaArchivo, FormularioProyecto, LogProyecto, Proyecto, SolicitudProyecto } from "@/lib/types";
 import { CATEGORIA_ARCHIVO_LABELS, TIPO_PROYECTO_LABELS } from "@/lib/types";
-import BriefForm, { aplicarRespuestas } from "./brief-form";
+import BriefForm from "./brief-form";
 
 type Tab = "inicio" | "formularios" | "archivos" | "novedades" | "ayuda";
 
@@ -52,12 +50,7 @@ function SolicitudCard({ s, proyecto, onEntregada }: { s: SolicitudProyecto; pro
         setSubiendo(true);
         for (const file of Array.from(files)) {
             try {
-                const url = await storageStore.uploadArchivoProyecto(file, proyecto.id);
-                await archivosProyectoStore.create({
-                    proyecto_id: proyecto.id, nombre: file.name, url,
-                    categoria: file.type.startsWith("image/") ? "imagen" : "documento",
-                    subido_por: "cliente", visible_cliente: true, solicitud_id: s.id, mime: file.type || "", tamano: file.size,
-                });
+                const url = await portalApi.subir(proyecto.slug_portal, file, file.type.startsWith("image/") ? "imagen" : "documento", s.id);
                 setArchivos((a) => [...a, { nombre: file.name, url }]);
             } catch (e) { toast.error(`${file.name}: ${mensajeError(e)}`); }
         }
@@ -68,8 +61,7 @@ function SolicitudCard({ s, proyecto, onEntregada }: { s: SolicitudProyecto; pro
         if (!archivos.length && !comentario.trim()) { toast.error("Subí un archivo o dejanos un comentario"); return; }
         setEnviando(true);
         try {
-            await solicitudesStore.update(s.id, { estado: "entregada", entregada_at: new Date().toISOString(), respuesta_cliente: comentario.trim() });
-            logsProyectoStore.create({ proyecto_id: proyecto.id, titulo: `El cliente entregó: ${s.titulo}`, descripcion: `${archivos.length} archivo(s). ${comentario.trim()}`, fecha: aISO(new Date()) }).catch(() => {});
+            await portalApi.entregar(proyecto.slug_portal, s.id, comentario.trim(), archivos.length);
             toast.success("¡Listo! Lo recibimos.");
             onEntregada();
         } catch (e) { toast.error(mensajeError(e)); }
@@ -118,27 +110,15 @@ export default function PortalClient({ slug }: { slug: string }) {
     const [subiendo, setSubiendo] = useState(false);
     const [categoriaSubida, setCategoriaSubida] = useState<CategoriaArchivo>("imagen");
 
-    const cargarMaterial = async (id: string) => {
-        const [a, s, l] = await Promise.all([
-            archivosProyectoStore.getByProyecto(id, true).catch(() => []),
-            solicitudesStore.getByProyecto(id).catch(() => []),
-            logsProyectoStore.getByProyecto(id).catch(() => []),
-        ]);
-        setArchivos(a);
-        setSolicitudes(s);
-        setLogs(l.filter((x) => !esLogInterno(x.titulo)));
-    };
-
     const cargar = async () => {
         try {
-            const p = await proyectosStore.getPortal(slug);
-            if (!p) { setEstado("no_existe"); return; }
-            setProyecto(p);
-            const [c] = await Promise.all([
-                p.cliente_id ? clientesStore.getPublico(p.cliente_id) : Promise.resolve(null),
-                cargarMaterial(p.id),
-            ]);
-            setCliente(c);
+            const d = await portalApi.cargar(slug);
+            if (!d) { setEstado("no_existe"); return; }
+            setProyecto(d.proyecto);
+            setCliente(d.cliente);
+            setArchivos(d.archivos);
+            setSolicitudes(d.solicitudes);
+            setLogs(d.logs);
             setEstado("ok");
         } catch (e) {
             console.error("Error cargando el portal:", e);
@@ -187,18 +167,8 @@ export default function PortalClient({ slug }: { slug: string }) {
     const conLista = formularios.length > 0;
     const abrirForm = (id: string) => { setTab("formularios"); setFormAbierto(id); window.scrollTo({ top: 0 }); };
 
-    const guardarBrief = async (local: BriefProyecto) => {
-        const fresco = await proyectosStore.getPortal(slug);
-        await proyectosStore.updateSinRetorno(proyecto.id, { brief: aplicarRespuestas(fresco?.brief || local, local) });
-    };
-    const guardarFormulario = (id: string) => async (local: BriefProyecto) => {
-        const fresco = await proyectosStore.getPortal(slug);
-        const lista = fresco?.formularios || proyecto.formularios || [];
-        const base = lista.find((f) => f.id === id);
-        if (!base) throw new Error("El formulario ya no está disponible");
-        const final = aplicarRespuestas(base, local);
-        await proyectosStore.updateSinRetorno(proyecto.id, { formularios: lista.map((f) => (f.id === id ? final : f)) });
-    };
+    const guardarFormulario = (id: string) => (local: BriefProyecto, enviado?: boolean, resumen?: string) =>
+        portalApi.guardarFormulario(slug, id, local, enviado, resumen);
     const formAbiertoExtra = formAbierto && formAbierto !== "brief" ? formularios.find((f) => f.id === formAbierto) || null : null;
     const primerNombre = cliente?.nombre?.split(" ")[0];
     const hoy = aISO(new Date());
@@ -213,9 +183,7 @@ export default function PortalClient({ slug }: { slug: string }) {
         if (!aprobado && !cambiosFigma?.trim()) { toast.error("Contanos qué te gustaría cambiar"); return; }
         setProcesandoFigma(true);
         try {
-            const comentarios = aprobado ? "Aprobado desde el portal." : cambiosFigma!.trim();
-            await proyectosStore.updateSinRetorno(proyecto.id, { figma_aprobado: aprobado, figma_comentarios: comentarios });
-            logsProyectoStore.create({ proyecto_id: proyecto.id, titulo: aprobado ? "El cliente aprobó el diseño" : "El cliente pidió cambios en el diseño", descripcion: comentarios, fecha: aISO(new Date()) }).catch(() => {});
+            const { comentarios } = await portalApi.figma(slug, aprobado, cambiosFigma?.trim() || "");
             setProyecto({ ...proyecto, figma_aprobado: aprobado, figma_comentarios: comentarios });
             setCambiosFigma(null);
             toast.success(aprobado ? "¡Diseño aprobado! Gracias." : "Recibimos tus comentarios.");
@@ -229,26 +197,22 @@ export default function PortalClient({ slug }: { slug: string }) {
         let ok = 0;
         for (const file of Array.from(files)) {
             try {
-                const url = await storageStore.uploadArchivoProyecto(file, proyecto.id);
-                await archivosProyectoStore.create({
-                    proyecto_id: proyecto.id, nombre: file.name, url, categoria: categoriaSubida,
-                    subido_por: "cliente", visible_cliente: true, solicitud_id: null, mime: file.type || "", tamano: file.size,
-                });
+                await portalApi.subir(slug, file, categoriaSubida);
                 ok++;
             } catch (e) { toast.error(`${file.name}: ${mensajeError(e)}`); }
         }
         setSubiendo(false);
         if (ok) {
             toast.success(`${ok} archivo(s) subido(s). ¡Gracias!`);
-            logsProyectoStore.create({ proyecto_id: proyecto.id, titulo: `El cliente subió ${ok} archivo(s)`, descripcion: CATEGORIA_ARCHIVO_LABELS[categoriaSubida], fecha: aISO(new Date()) }).catch(() => {});
-            cargarMaterial(proyecto.id);
+            await portalApi.avisarSubida(slug, ok, CATEGORIA_ARCHIVO_LABELS[categoriaSubida]).catch(() => {});
+            cargar();
         }
     };
 
     const crearTicket = async () => {
         if (!ticketForm.asunto.trim() || !cliente) return;
         try {
-            await ticketsStore.create({ cliente_id: cliente.id, proyecto_id: proyecto.id, asunto: ticketForm.asunto, descripcion: ticketForm.descripcion, prioridad: "media" });
+            await portalApi.ticket(slug, ticketForm.asunto, ticketForm.descripcion);
             toast.success("Consulta enviada. Te respondemos a la brevedad.");
             setShowTicket(false);
             setTicketForm({ asunto: "", descripcion: "" });
@@ -356,7 +320,7 @@ export default function PortalClient({ slug }: { slug: string }) {
                                             </button>
                                         );
                                     })}
-                                    {pendientes.map((s) => <SolicitudCard key={s.id} s={s} proyecto={proyecto} onEntregada={() => cargarMaterial(proyecto.id)} />)}
+                                    {pendientes.map((s) => <SolicitudCard key={s.id} s={s} proyecto={proyecto} onEntregada={() => cargar()} />)}
                                     {figmaPendiente && (
                                         <div className="rounded-2xl border border-purple-400/30 bg-purple-400/5 p-4 space-y-3">
                                             <a href={proyecto.figma_url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-3 group">
@@ -450,7 +414,7 @@ export default function PortalClient({ slug }: { slug: string }) {
                     if (brief && (formAbierto === "brief" || !conLista)) {
                         return (
                             <Seccion titulo="Brief del proyecto" icono={ClipboardList} accion={volver}>
-                                <BriefForm key="brief" proyecto={proyecto} form={brief} esBrief guardarEnBase={guardarBrief}
+                                <BriefForm key="brief" proyecto={proyecto} form={brief} esBrief guardarEnBase={guardarFormulario("brief")}
                                     onCompletado={(final) => setProyecto({ ...proyecto, brief: { ...brief, ...final } })} />
                             </Seccion>
                         );

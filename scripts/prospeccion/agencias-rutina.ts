@@ -43,7 +43,7 @@ function env(): Record<string, string> {
 
 const E = env();
 const URL_SB = E.NEXT_PUBLIC_SUPABASE_URL;
-const KEY = E.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+const KEY = E.SUPABASE_SERVICE_ROLE_KEY || E.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 if (!URL_SB || !KEY) {
     console.error("Faltan NEXT_PUBLIC_SUPABASE_URL o NEXT_PUBLIC_SUPABASE_ANON_KEY en .env.local");
     process.exit(1);

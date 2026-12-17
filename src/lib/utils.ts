@@ -5,13 +5,23 @@ export function cn(...inputs: ClassValue[]) {
     return twMerge(clsx(inputs));
 }
 
-export function formatCurrency(amount: number): string {
+/** Los registros viejos están en dólares: por eso USD es lo que se asume sin moneda. */
+export function formatCurrency(amount: number, moneda: "USD" | "ARS" = "USD"): string {
     return new Intl.NumberFormat("es-AR", {
         style: "currency",
-        currency: "USD",
+        currency: moneda,
         minimumFractionDigits: 0,
         maximumFractionDigits: 2,
     }).format(amount);
+}
+
+/**
+ * "2026-12-01" como fecha local. new Date("2026-12-01") es medianoche UTC, que
+ * en Argentina todavía es 30 de noviembre: los cobros del día 1 caían en el mes
+ * anterior y todas las fechas se mostraban un día antes.
+ */
+export function aFecha(date: string | Date): Date {
+    return typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00`) : new Date(date);
 }
 
 export function slugify(text: string): string {
@@ -40,7 +50,8 @@ export function getInitials(name: string): string {
  * fecha se corre un día para atrás en Argentina después de las 21hs.
  */
 export function hoyISO(): string {
-    return new Date().toLocaleDateString("en-CA");
+    // El servidor está en UTC: a las 21 h de acá para él ya es mañana.
+    return new Date().toLocaleDateString("en-CA", typeof window === "undefined" ? { timeZone: "America/Argentina/Buenos_Aires" } : undefined);
 }
 
 export function formatDate(date: string | Date): string {
@@ -48,7 +59,7 @@ export function formatDate(date: string | Date): string {
         day: "numeric",
         month: "short",
         year: "numeric",
-    }).format(new Date(date));
+    }).format(aFecha(date));
 }
 
 /**
@@ -79,8 +90,10 @@ export function descargarMarkdownCombinado(
     descargarTexto(nombreArchivo, cuerpo);
 }
 
+/** Días de calendario de hoy a esa fecha: 0 es hoy, negativo es vencido. */
 export function daysFromNow(date: string | Date): number {
-    const now = new Date();
-    const target = new Date(date);
-    return Math.ceil((target.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+    const hoy = aFecha(hoyISO());
+    const target = aFecha(date);
+    target.setHours(0, 0, 0, 0);
+    return Math.round((target.getTime() - hoy.getTime()) / 86_400_000);
 }

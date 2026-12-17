@@ -6,9 +6,13 @@ import {
     ChevronLeft, ChevronRight, CheckCircle2, Clock, Trash2, Edit2, RefreshCw, ArrowUpRight, ArrowDownRight
 } from "lucide-react";
 import { cn, formatCurrency, formatDate, daysFromNow } from "@/lib/utils";
-import { finanzasStore, proyectosStore } from "@/lib/store";
+import { abonosStore, finanzasStore, proyectosStore } from "@/lib/store";
 import { hoyISO } from "@/lib/prospeccion";
-import type { Finanza, TipoFinanza, Proyecto } from "@/lib/types";
+import { sumarMeses } from "@/lib/proyecto-gestion";
+import {
+    abonosDelMes, algunoNegativo, claveMes, cobrosPendientes, fechaContable, gastosFijos, monedaDe, restar, resumenMes, sumar, textoMontos,
+} from "@/lib/finanzas";
+import type { Abono, Finanza, Moneda, TipoFinanza, Proyecto } from "@/lib/types";
 import { toast } from "sonner";
 
 const TIPO_BADGE: Record<TipoFinanza, string> = {
@@ -26,6 +30,7 @@ const MESES = [
 export default function FinanzasPage() {
     const [finanzas, setFinanzas] = useState<Finanza[]>([]);
     const [proyectos, setProyectos] = useState<Proyecto[]>([]);
+    const [abonos, setAbonos] = useState<Abono[]>([]);
     const [mounted, setMounted] = useState(false);
     const [showNew, setShowNew] = useState(false);
     const [editingItem, setEditingItem] = useState<Finanza | null>(null);
@@ -38,6 +43,7 @@ export default function FinanzasPage() {
     // Formulario
     const [form, setForm] = useState({
         monto: 0,
+        moneda: "USD" as Moneda,
         tipo: "ingreso" as TipoFinanza,
         descripcion: "",
         cuotas_totales: 1,
@@ -49,10 +55,13 @@ export default function FinanzasPage() {
 
     const reload = async () => {
         try {
-            const [f, p] = await Promise.all([
+            const [f, p, a] = await Promise.all([
                 finanzasStore.getAll(),
-                proyectosStore.getAll()
+                proyectosStore.getAll(),
+                // Sin la tabla de abonos, Finanzas anda igual: solo faltan en la proyección.
+                abonosStore.getAll().catch(() => []),
             ]);
+            setAbonos(a);
             setFinanzas(f);
             setProyectos(p);
         } catch (e) {
@@ -100,11 +109,13 @@ export default function FinanzasPage() {
             if (editingItem) {
                 await finanzasStore.update(editingItem.id, {
                     monto: form.monto,
+                    moneda: form.moneda,
                     tipo: form.tipo,
                     descripcion: form.descripcion,
                     fecha_cobro: form.fecha_cobro,
                     proyecto_id: form.proyecto_id || null,
                     cobrado: form.cobrado,
+                    fecha_cobrado: form.cobrado ? editingItem.fecha_cobrado || form.fecha_cobro : null,
                     es_recurrente: form.es_recurrente,
                 });
                 toast.success("Registro actualizado");
@@ -115,13 +126,14 @@ export default function FinanzasPage() {
                 const creaciones = [];
 
                 for (let i = 1; i <= form.cuotas_totales; i++) {
-                    const fecha = new Date(form.fecha_cobro);
-                    fecha.setMonth(fecha.getMonth() + (i - 1));
-                    const fechaStr = fecha.toISOString().split("T")[0];
+                    const fechaStr = sumarMeses(form.fecha_cobro, i - 1);
+                    // La última lleva los centavos que se pierden al dividir.
+                    const monto = i === form.cuotas_totales ? Math.round((form.monto - montoCuota * (i - 1)) * 100) / 100 : montoCuota;
 
                     creaciones.push(
                         finanzasStore.create({
-                            monto: montoCuota,
+                            monto,
+                            moneda: form.moneda,
                             tipo: "ingreso",
                             descripcion: `${form.descripcion} (Cuota ${i}/${form.cuotas_totales})`,
                             cuotas_totales: form.cuotas_totales,
@@ -140,6 +152,7 @@ export default function FinanzasPage() {
             } else {
                 await finanzasStore.create({
                     monto: form.monto,
+                    moneda: form.moneda,
                     tipo: form.tipo,
                     descripcion: form.descripcion,
                     cuotas_totales: 1,
@@ -164,6 +177,7 @@ export default function FinanzasPage() {
     const resetForm = () => {
         setForm({
             monto: 0,
+            moneda: form.moneda,
             tipo: "ingreso",
             descripcion: "",
             cuotas_totales: 1,
@@ -186,6 +200,18 @@ export default function FinanzasPage() {
         }
     };
 
+    const darDeBaja = async (g: Finanza) => {
+        if (!confirm(`¿Dejaste de pagar "${g.descripcion}"? Los meses anteriores quedan como están.`)) return;
+        try {
+            const r = await finanzasStore.update(g.id, { recurrente_hasta: hoyISO() });
+            if (!r.recurrente_hasta) toast.warning("No quedó guardado: falta correr la migración de los módulos nuevos (Configuración)");
+            else toast.success("Gasto fijo dado de baja");
+            await reload();
+        } catch {
+            toast.error("No se pudo dar de baja");
+        }
+    };
+
     const handleDelete = async (id: string) => {
         if (!confirm("¿Eliminar este registro financiero?")) return;
         try {
@@ -201,6 +227,7 @@ export default function FinanzasPage() {
         setEditingItem(f);
         setForm({
             monto: f.monto,
+            moneda: monedaDe(f),
             tipo: f.tipo,
             descripcion: f.descripcion,
             cuotas_totales: f.cuotas_totales || 1,
@@ -223,58 +250,25 @@ export default function FinanzasPage() {
         );
     }
 
-    // --- CÁLCULOS MENSUALES PRECISOS ---
-    // Filtrado de registros para el mes y año seleccionados
-    const finanzasMes = finanzas.filter((f) => {
-        const fecha = new Date(f.fecha_cobro || f.created_at);
-        return fecha.getMonth() === mesActual && fecha.getFullYear() === anioActual;
-    });
+    // Las cuentas viven en lib/finanzas.ts: el mismo número acá, en Hoy y en el resumen diario.
+    const mesClave = claveMes(anioActual, mesActual);
+    const {
+        movimientos: finanzasMes, cobrado: ingresosCobradosMes, porCobrar: ingresosPendientesMes, gastos: totalGastosMes, balance: balanceMes,
+    } = resumenMes(finanzas, mesClave);
+    const cobrosPendientesTotal = cobrosPendientes(finanzas);
+    const gastosRecurrentes = gastosFijos(finanzas, mesClave).filter((g) => !g.recurrente_hasta);
 
-    // Ingresos efectivamente COBRADOS en el mes
-    const ingresosCobradosMes = finanzasMes
-        .filter((f) => f.tipo === "ingreso" && (f.cobrado ?? true))
-        .reduce((sum, f) => sum + Number(f.monto), 0);
-
-    // Ingresos PENDIENTES de cobro en el mes
-    const ingresosPendientesMes = finanzasMes
-        .filter((f) => f.tipo === "ingreso" && !(f.cobrado ?? true))
-        .reduce((sum, f) => sum + Number(f.monto), 0);
-
-    // Gastos y Herramientas del mes (ocasionles + recurrentes)
-    const gastosMes = finanzasMes
-        .filter((f) => f.tipo === "gasto" || f.tipo === "herramienta")
-        .reduce((sum, f) => sum + Number(f.monto), 0);
-
-    // Inversión en Ads del mes
-    const adsMes = finanzasMes
-        .filter((f) => f.tipo === "ads")
-        .reduce((sum, f) => sum + Number(f.monto), 0);
-
-    const totalGastosMes = gastosMes + adsMes;
-    const balanceMes = ingresosCobradosMes - totalGastosMes;
-
-    // Próximos cobros pendientes (históricos o futuros no cobrados)
-    const cobrosPendientesTotal = finanzas
-        .filter((f) => f.tipo === "ingreso" && !(f.cobrado ?? true))
-        .sort((a, b) => new Date(a.fecha_cobro).getTime() - new Date(b.fecha_cobro).getTime());
-
-    // Gastos recurrentes registrados
-    const gastosRecurrentes = finanzas.filter((f) => f.es_recurrente && (f.tipo === "gasto" || f.tipo === "herramienta"));
-
-    // Proyección: próximos 3 meses
-    const totalGastosRecurrentes = gastosRecurrentes.reduce((s, g) => s + Number(g.monto), 0);
+    // Proyección: lo pendiente con fecha en ese mes + los abonos − los gastos fijos.
     const proyeccion = [1, 2, 3].map((offset) => {
         const m = (mesActual + offset) % 12;
         const y = anioActual + Math.floor((mesActual + offset) / 12);
-        const ingresosEsperados = finanzas
-            .filter((f) => {
-                const fecha = new Date(f.fecha_cobro || f.created_at);
-                return f.tipo === "ingreso" && !(f.cobrado ?? true) &&
-                    fecha.getMonth() === m && fecha.getFullYear() === y;
-            })
-            .reduce((s, f) => s + Number(f.monto), 0);
-        const balance = ingresosEsperados - totalGastosRecurrentes;
-        return { mes: MESES[m], anio: y, ingresosEsperados, totalGastosRecurrentes, balance };
+        const clave = claveMes(y, m);
+        const ingresosEsperados = sumar([
+            ...cobrosPendientesTotal.filter((f) => f.fecha_cobro.slice(0, 7) === clave),
+            ...abonosDelMes(abonos, clave),
+        ]);
+        const gastos = sumar(gastosFijos(finanzas, clave));
+        return { mes: MESES[m], anio: y, ingresosEsperados, gastos, balance: restar(ingresosEsperados, gastos) };
     });
 
     return (
@@ -318,7 +312,7 @@ export default function FinanzasPage() {
                             <DollarSign className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                         </div>
                     </div>
-                    <p className="text-base sm:text-2xl lg:text-3xl font-black text-emerald-400 truncate">{formatCurrency(ingresosCobradosMes)}</p>
+                    <p className="text-base sm:text-xl lg:text-2xl font-black text-emerald-400 [overflow-wrap:anywhere]">{textoMontos(ingresosCobradosMes)}</p>
                     <p className="text-[10px] sm:text-[11px] text-muted-foreground mt-1 hidden sm:flex items-center gap-1">
                         <ArrowUpRight className="w-3 h-3 text-emerald-400" /> Recibidos en {MESES[mesActual]}
                     </p>
@@ -331,7 +325,7 @@ export default function FinanzasPage() {
                             <TrendingUp className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                         </div>
                     </div>
-                    <p className="text-base sm:text-2xl lg:text-3xl font-black text-rose-400 truncate">{formatCurrency(totalGastosMes)}</p>
+                    <p className="text-base sm:text-xl lg:text-2xl font-black text-rose-400 [overflow-wrap:anywhere]">{textoMontos(totalGastosMes)}</p>
                     <p className="text-[10px] sm:text-[11px] text-muted-foreground mt-1 hidden sm:flex items-center gap-1">
                         <ArrowDownRight className="w-3 h-3 text-rose-400" /> Operativo + Ads en {MESES[mesActual]}
                     </p>
@@ -344,19 +338,19 @@ export default function FinanzasPage() {
                             <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                         </div>
                     </div>
-                    <p className="text-base sm:text-2xl lg:text-3xl font-black text-amber-400 truncate">{formatCurrency(ingresosPendientesMes)}</p>
+                    <p className="text-base sm:text-xl lg:text-2xl font-black text-amber-400 [overflow-wrap:anywhere]">{textoMontos(ingresosPendientesMes)}</p>
                     <p className="text-[11px] text-muted-foreground mt-1">Cuotas pendientes de este mes</p>
                 </div>
 
-                <div className={cn("rounded-2xl border p-5 relative overflow-hidden", balanceMes >= 0 ? "border-primary/30 bg-primary/5" : "border-rose-500/30 bg-rose-500/5")}>
+                <div className={cn("rounded-2xl border p-5 relative overflow-hidden", !algunoNegativo(balanceMes) ? "border-primary/30 bg-primary/5" : "border-rose-500/30 bg-rose-500/5")}>
                     <div className="flex items-center justify-between mb-3">
                         <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Balance Neto</span>
                         <div className="w-8 h-8 rounded-xl bg-primary/20 flex items-center justify-center text-primary">
                             <PieChart className="w-4 h-4" />
                         </div>
                     </div>
-                    <p className={cn("text-3xl font-black", balanceMes >= 0 ? "text-primary" : "text-rose-400")}>
-                        {formatCurrency(balanceMes)}
+                    <p className={cn("text-base sm:text-xl lg:text-2xl font-black [overflow-wrap:anywhere]", !algunoNegativo(balanceMes) ? "text-primary" : "text-rose-400")}>
+                        {textoMontos(balanceMes)}
                     </p>
                     <p className="text-[11px] text-muted-foreground mt-1">Cobrado neto del mes</p>
                 </div>
@@ -371,7 +365,7 @@ export default function FinanzasPage() {
                             Cobros Pendientes ({cobrosPendientesTotal.length})
                         </h3>
                         <span className="text-xs font-bold text-amber-400">
-                            Total por cobrar: {formatCurrency(cobrosPendientesTotal.reduce((s, f) => s + Number(f.monto), 0))}
+                            Total por cobrar: {textoMontos(sumar(cobrosPendientesTotal))}
                         </span>
                     </div>
 
@@ -384,16 +378,16 @@ export default function FinanzasPage() {
                                 <div key={item.id} className="p-3.5 rounded-xl border border-border bg-card hover:border-amber-500/40 transition-all flex items-center justify-between gap-3">
                                     <div className="min-w-0 flex-1">
                                         <div className="flex items-center gap-2">
-                                            <p className="text-xs font-bold text-foreground truncate">{item.descripcion}</p>
-                                            {proy && <span className="text-[9px] bg-secondary px-1.5 py-0.5 rounded text-muted-foreground">{proy.nombre}</span>}
+                                            <p className="text-xs font-bold text-foreground line-clamp-2 [overflow-wrap:anywhere]">{item.descripcion}</p>
+                                            {proy && <span className="hidden sm:inline text-[9px] bg-secondary px-1.5 py-0.5 rounded text-muted-foreground">{proy.nombre}</span>}
                                         </div>
                                         <p className="text-[11px] text-muted-foreground mt-0.5">
                                             Fecha cobro: <strong className="text-foreground">{formatDate(item.fecha_cobro)}</strong>
-                                            {dias < 0 ? <span className="text-rose-400 font-bold ml-1.5">(Vencido hace {Math.abs(dias)} días)</span> : <span className="text-amber-400 ml-1.5">(en {dias} días)</span>}
+                                            {dias < 0 ? <span className="text-rose-400 font-bold ml-1.5">(Vencido hace {Math.abs(dias)} días)</span> : <span className="text-amber-400 ml-1.5">{dias === 0 ? "(hoy)" : `(en ${dias} día${dias === 1 ? "" : "s"})`}</span>}
                                         </p>
                                     </div>
                                     <div className="flex items-center gap-3 shrink-0">
-                                        <span className="text-sm font-bold text-emerald-400">{formatCurrency(item.monto)}</span>
+                                        <span className="text-sm font-bold text-emerald-400">{formatCurrency(Number(item.monto), monedaDe(item))}</span>
                                         <button
                                             onClick={() => handleMarcarCobrado(item, true)}
                                             className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold text-xs hover:bg-emerald-400 active:scale-95 transition-all shadow-md"
@@ -447,12 +441,12 @@ export default function FinanzasPage() {
                                                 <p className="text-sm font-semibold text-foreground truncate">{f.descripcion}</p>
                                                 {f.es_recurrente && (
                                                     <span className="text-[9px] bg-purple-500/20 text-purple-300 border border-purple-500/30 px-1.5 py-0.5 rounded-full flex items-center gap-1">
-                                                        <RefreshCw className="w-2.5 h-2.5" /> Recurrente
+                                                        <RefreshCw className="w-2.5 h-2.5" /> {f.repetido ? "Se repite todos los meses" : "Recurrente"}
                                                     </span>
                                                 )}
                                             </div>
                                             <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5">
-                                                <span>{formatDate(f.fecha_cobro)}</span>
+                                                <span>{formatDate(fechaContable(f))}</span>
                                                 {proy && <span>• Proyecto: <strong className="text-foreground">{proy.nombre}</strong></span>}
                                                 {esIngreso && (
                                                     <span className={cn("font-bold text-[10px] px-1.5 py-0.2 rounded", estaCobrado ? "text-emerald-400 bg-emerald-500/10" : "text-amber-400 bg-amber-500/10")}>
@@ -465,10 +459,10 @@ export default function FinanzasPage() {
 
                                     <div className="flex items-center gap-4 shrink-0">
                                         <span className={cn("text-base font-black", esIngreso ? (estaCobrado ? "text-emerald-400" : "text-amber-400 opacity-60") : "text-rose-400")}>
-                                            {esIngreso ? "+" : "-"}{formatCurrency(f.monto)}
+                                            {esIngreso ? "+" : "-"}{formatCurrency(Number(f.monto), monedaDe(f))}
                                         </span>
 
-                                        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                        {!f.repetido && <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
                                             {esIngreso && (
                                                 <button
                                                     onClick={() => handleMarcarCobrado(f, !estaCobrado)}
@@ -484,7 +478,7 @@ export default function FinanzasPage() {
                                             <button onClick={() => handleDelete(f.id)} className="p-1.5 rounded-lg hover:bg-destructive/20 text-muted-foreground hover:text-destructive">
                                                 <Trash2 className="w-4 h-4" />
                                             </button>
-                                        </div>
+                                        </div>}
                                     </div>
                                 </div>
                             );
@@ -506,7 +500,10 @@ export default function FinanzasPage() {
                                     <p className="text-xs font-bold text-foreground truncate">{g.descripcion}</p>
                                     <span className="text-[10px] text-muted-foreground capitalize">{g.tipo}</span>
                                 </div>
-                                <span className="text-sm font-bold text-rose-400 shrink-0">-{formatCurrency(g.monto)}</span>
+                                <div className="text-right shrink-0">
+                                    <span className="block text-sm font-bold text-rose-400">-{formatCurrency(Number(g.monto), monedaDe(g))}</span>
+                                    <button onClick={() => darDeBaja(g)} className="py-1 text-[11px] text-muted-foreground underline underline-offset-2">Ya no lo pago</button>
+                                </div>
                             </div>
                         ))}
                     </div>
@@ -520,7 +517,7 @@ export default function FinanzasPage() {
                     <h3 className="text-sm font-bold text-foreground">Proyección — Próximos 3 Meses</h3>
                 </div>
                 <p className="text-xs text-muted-foreground -mt-1">
-                    Ingresos pendientes por cobrar + gastos recurrentes fijos ({formatCurrency(totalGastosRecurrentes)}/mes)
+                    Lo que falta cobrar con fecha en ese mes, más los abonos, menos los gastos fijos
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     {proyeccion.map((p, idx) => (
@@ -528,34 +525,34 @@ export default function FinanzasPage() {
                             key={idx}
                             className={cn(
                                 "p-4 rounded-xl border space-y-3",
-                                p.balance >= 0
+                                !algunoNegativo(p.balance)
                                     ? "bg-emerald-500/5 border-emerald-500/20"
                                     : "bg-rose-500/5 border-rose-500/20"
                             )}
                         >
                             <div className="flex items-center justify-between">
                                 <span className="text-xs font-bold text-foreground">{p.mes} {p.anio}</span>
-                                {p.balance >= 0
+                                {!algunoNegativo(p.balance)
                                     ? <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
                                     : <TrendingDown className="w-3.5 h-3.5 text-rose-400" />}
                             </div>
                             <div className="space-y-1.5">
                                 <div className="flex items-center justify-between text-[11px]">
                                     <span className="text-muted-foreground">Ingresos esperados</span>
-                                    <span className="font-bold text-emerald-400">{formatCurrency(p.ingresosEsperados)}</span>
+                                    <span className="font-bold text-emerald-400">{textoMontos(p.ingresosEsperados)}</span>
                                 </div>
                                 <div className="flex items-center justify-between text-[11px]">
                                     <span className="text-muted-foreground">Gastos fijos</span>
-                                    <span className="font-bold text-rose-400">-{formatCurrency(p.totalGastosRecurrentes)}</span>
+                                    <span className="font-bold text-rose-400">-{textoMontos(p.gastos)}</span>
                                 </div>
                                 <div className="h-px bg-border" />
                                 <div className="flex items-center justify-between">
                                     <span className="text-xs font-bold text-foreground">Balance proj.</span>
                                     <span className={cn(
                                         "text-sm font-black",
-                                        p.balance >= 0 ? "text-emerald-400" : "text-rose-400"
+                                        !algunoNegativo(p.balance) ? "text-emerald-400" : "text-rose-400"
                                     )}>
-                                        {p.balance >= 0 ? "+" : ""}{formatCurrency(p.balance)}
+                                        {textoMontos(p.balance)}
                                     </span>
                                 </div>
                             </div>
@@ -598,6 +595,14 @@ export default function FinanzasPage() {
                                         <option value="ads">📢 Inversión Ads</option>
                                     </select>
                                 </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                                {([["USD", "Dólares"], ["ARS", "Pesos"]] as [Moneda, string][]).map(([m, label]) => (
+                                    <button key={m} type="button" aria-pressed={form.moneda === m} onClick={() => setForm({ ...form, moneda: m })} className={cn("h-10 rounded-xl border text-xs font-bold", form.moneda === m ? "bg-primary text-primary-foreground border-primary" : "bg-secondary border-border text-muted-foreground")}>
+                                        {label}
+                                    </button>
+                                ))}
                             </div>
 
                             <div>
@@ -651,7 +656,7 @@ export default function FinanzasPage() {
 
                                     {form.cuotas_totales > 1 && (
                                         <p className="text-[11px] text-muted-foreground">
-                                            Se crearán {form.cuotas_totales} cuotas mensuales de <strong className="text-emerald-400">{formatCurrency(form.monto / form.cuotas_totales)}</strong> cada una.
+                                            Se crearán {form.cuotas_totales} cuotas mensuales de <strong className="text-emerald-400">{formatCurrency(form.monto / form.cuotas_totales, form.moneda)}</strong> cada una.
                                         </p>
                                     )}
 

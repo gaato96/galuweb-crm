@@ -9,10 +9,13 @@ export const COOKIE_SESION = "galu_sesion";
 const DURACION_SESION_DIAS = 30;
 
 /** Rutas que quedan públicas a propósito (las ve el cliente, no vos). */
-export const RUTAS_PUBLICAS = ["/login", "/portal", "/briefs"];
+export const RUTAS_PUBLICAS = ["/login", "/portal", "/c"];
+
+/** APIs sin sesión: cada una se protege sola (el link del proyecto, el de la cotización, la clave del cron). */
+export const APIS_PUBLICAS = ["/api/auth/login", "/api/portal", "/api/cotizacion", "/api/cron"];
 
 export function esRutaPublica(pathname: string): boolean {
-    return RUTAS_PUBLICAS.some((r) => pathname === r || pathname.startsWith(`${r}/`));
+    return [...RUTAS_PUBLICAS, ...APIS_PUBLICAS].some((r) => pathname === r || pathname.startsWith(`${r}/`));
 }
 
 /**

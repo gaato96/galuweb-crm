@@ -41,23 +41,6 @@ export async function registrarRespuesta(
     });
 }
 
-/** Un dato que se guarda en este celular (el precio que se pasa por mensaje). */
-export function usePrecio(clave: string): [string, (v: string) => void] {
-    const [precio, setPrecio] = useState("");
-    useEffect(() => {
-        try {
-            setPrecio(localStorage.getItem(clave) || "");
-        } catch { /* sin storage: se pide de nuevo */ }
-    }, [clave]);
-    return [
-        precio,
-        (v) => {
-            setPrecio(v);
-            try { localStorage.setItem(clave, v); } catch { /* nada */ }
-        },
-    ];
-}
-
 function Chips({ opciones, valor, onElegir }: { opciones: { id: string; label: string }[]; valor: string; onElegir: (id: string) => void }) {
     return (
         <div className="flex flex-wrap gap-1.5">
@@ -263,7 +246,7 @@ export function TarjetaContesto({
             {panel === "precio" ? (
                 <div className="rounded-xl border border-primary/40 bg-background/40 p-3 space-y-3">
                     <label className="block space-y-1 text-[11px] text-muted-foreground">
-                        <span>¿Qué precio le pasás? Queda guardado en este celular para los próximos</span>
+                        <span>¿Qué precio le pasás? Queda guardado para los próximos</span>
                         <input value={precioNuevo} onChange={(e) => setPrecioNuevo(e.target.value)} placeholder="El monto y cada cuánto: $… por mes" className={inputCls} />
                     </label>
                     <div className="grid grid-cols-2 gap-2">

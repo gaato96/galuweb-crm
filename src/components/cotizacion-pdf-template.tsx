@@ -6,7 +6,8 @@
  */
 
 import React from "react";
-import type { Cotizacion, Cliente, SeccionesPDF, CotizacionItem, PlanPagoItem } from "@/lib/types";
+import type { Cotizacion, Cliente, SeccionesPDF, CotizacionItem, Moneda, PlanPagoItem } from "@/lib/types";
+import { formatCurrency } from "@/lib/utils";
 
 interface Props {
     cotizacion: Cotizacion;
@@ -22,10 +23,6 @@ const TEXT = "#111827";          // Main text
 const TEXT_MUTED = "#6B7280";    // Muted text
 const BORDER = "#E5E7EB";        // Light borders
 const BG_LIGHT = "#F9FAFB";      // Light cards
-
-function formatUSD(n: number) {
-    return new Intl.NumberFormat("es-AR", { style: "currency", currency: "USD", minimumFractionDigits: 0 }).format(n);
-}
 
 function Section({ num, title, children }: { num: string; title: string; children: React.ReactNode }) {
     return (
@@ -62,7 +59,7 @@ function DatoCabecera({ etiqueta, valor }: { etiqueta: string; valor: string }) 
     );
 }
 
-function InvestmentTable({ items, total }: { items: CotizacionItem[]; total: number }) {
+function InvestmentTable({ items, total, moneda }: { items: CotizacionItem[]; total: number; moneda?: Moneda }) {
     return (
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, marginTop: 8 }}>
             <thead>
@@ -86,7 +83,7 @@ function InvestmentTable({ items, total }: { items: CotizacionItem[]; total: num
                                 {item.descripcion}
                             </td>
                             <td style={{ padding: "12px 16px", color: esDescuento ? TEXT_MUTED : TEXT, fontStyle: esDescuento ? "italic" : "normal", fontWeight: 600, textAlign: "right", borderBottom: `1px solid ${BORDER}`, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
-                                {formatUSD(item.precio)}
+                                {formatCurrency(Number(item.precio), moneda)}
                             </td>
                         </tr>
                     );
@@ -96,7 +93,7 @@ function InvestmentTable({ items, total }: { items: CotizacionItem[]; total: num
                         TOTAL INVERSIÓN
                     </td>
                     <td style={{ padding: "16px", color: BG_DARK, fontWeight: 800, fontSize: 18, textAlign: "right", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
-                        {formatUSD(total)}
+                        {formatCurrency(Number(total), moneda)}
                     </td>
                 </tr>
             </tbody>
@@ -109,7 +106,7 @@ function InvestmentTable({ items, total }: { items: CotizacionItem[]; total: num
  * Es el único lugar del documento donde el ojo frena, y es justo donde el
  * cliente decide, así que va en datos y no enterrado en un párrafo.
  */
-function PlanPago({ tramos }: { tramos: PlanPagoItem[] }) {
+function PlanPago({ tramos, moneda }: { tramos: PlanPagoItem[]; moneda?: Moneda }) {
     if (tramos.length === 0) return null;
     return (
         <div style={{ display: "flex", gap: 12, margin: "4px 0 20px", pageBreakInside: "avoid" }} className="avoid-break">
@@ -126,7 +123,7 @@ function PlanPago({ tramos }: { tramos: PlanPagoItem[] }) {
                         {t.cuando}
                     </div>
                     <div style={{ fontSize: 20, fontWeight: 800, color: BG_DARK, margin: "4px 0 2px", fontVariantNumeric: "tabular-nums" }}>
-                        {formatUSD(t.monto)}
+                        {formatCurrency(Number(t.monto), moneda)}
                     </div>
                     <div style={{ fontSize: 11, lineHeight: 1.45, color: TEXT_MUTED }}>{t.detalle}</div>
                 </div>
@@ -262,7 +259,7 @@ export const CotizacionPDFTemplate = React.forwardRef<HTMLDivElement, Props>(
                         if (key === "investment") {
                             return (
                                 <Section key={key} num={num} title={title}>
-                                    <InvestmentTable items={cotizacion.items} total={cotizacion.total} />
+                                    <InvestmentTable items={cotizacion.items} total={cotizacion.total} moneda={cotizacion.moneda} />
                                 </Section>
                             );
                         }
@@ -271,7 +268,7 @@ export const CotizacionPDFTemplate = React.forwardRef<HTMLDivElement, Props>(
                         if (!text && !conPlan && key !== "conclusion" && key !== "arquitectura") return null; // hide if empty
                         return (
                             <Section key={key} num={num} title={title}>
-                                {conPlan && <PlanPago tramos={planPago} />}
+                                {conPlan && <PlanPago tramos={planPago} moneda={cotizacion.moneda} />}
                                 <TextBody text={text} />
                             </Section>
                         );

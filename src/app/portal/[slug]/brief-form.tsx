@@ -4,22 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, Loader2, Paperclip, Send, Upload, X, CheckCircle2, Cloud } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { archivosProyectoStore, logsProyectoStore, storageStore, mensajeError } from "@/lib/store";
+import { mensajeError } from "@/lib/store";
+import { portalApi } from "@/lib/portal-api";
 import { aISO, progresoBrief, tieneRespuesta } from "@/lib/proyecto-gestion";
 import type { BriefPregunta, BriefProyecto, Proyecto } from "@/lib/types";
-
-/** Aplica las respuestas locales sobre la versión más nueva del brief (por si la agencia editó preguntas). */
-export function aplicarRespuestas<T extends BriefProyecto>(base: T, local: BriefProyecto): T {
-    const resp = new Map<string, BriefPregunta["respuesta"]>();
-    local.secciones.forEach((s) => s.preguntas.forEach((q) => { if (q.respuesta !== undefined) resp.set(q.id, q.respuesta); }));
-    return {
-        ...base,
-        estado: local.estado,
-        completado_at: local.completado_at,
-        actualizado_at: new Date().toISOString(),
-        secciones: base.secciones.map((s) => ({ ...s, preguntas: s.preguntas.map((q) => (resp.has(q.id) ? { ...q, respuesta: resp.get(q.id) } : q)) })),
-    };
-}
 
 const campoCls = "w-full px-4 py-3 rounded-xl bg-white/[0.04] border border-white/10 text-sm text-foreground placeholder:text-muted-foreground/60 outline-none focus:border-amber-400/60 focus:ring-2 focus:ring-amber-400/20 transition";
 
@@ -33,13 +21,10 @@ function Pregunta({ q, proyecto, onChange }: { q: BriefPregunta; proyecto: Proye
         const urls: string[] = [];
         for (const file of Array.from(files)) {
             try {
-                const url = await storageStore.uploadArchivoProyecto(file, proyecto.id);
-                urls.push(url);
-                await archivosProyectoStore.create({
-                    proyecto_id: proyecto.id, nombre: file.name, url,
-                    categoria: /logo/i.test(file.name) || /logo/i.test(q.pregunta) ? "logo" : file.type.startsWith("image/") ? "imagen" : "documento",
-                    subido_por: "cliente", visible_cliente: true, solicitud_id: null, mime: file.type || "", tamano: file.size,
-                });
+                urls.push(await portalApi.subir(
+                    proyecto.slug_portal, file,
+                    /logo/i.test(file.name) || /logo/i.test(q.pregunta) ? "logo" : file.type.startsWith("image/") ? "imagen" : "documento"
+                ));
             } catch (e) { toast.error(`${file.name}: ${mensajeError(e)}`); }
         }
         setSubiendo(false);
@@ -116,7 +101,7 @@ export default function BriefForm({ proyecto, form, esBrief, guardarEnBase, onCo
     proyecto: Proyecto;
     form: BriefProyecto;
     esBrief: boolean;
-    guardarEnBase: (local: BriefProyecto) => Promise<void>;
+    guardarEnBase: (local: BriefProyecto, enviado?: boolean, resumen?: string) => Promise<unknown>;
     onCompletado: (final: BriefProyecto) => void;
 }) {
     const [brief, setBrief] = useState<BriefProyecto>(form);
@@ -127,10 +112,10 @@ export default function BriefForm({ proyecto, form, esBrief, guardarEnBase, onCo
     const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const ultimo = useRef(brief);
 
-    const persistir = async (local: BriefProyecto): Promise<boolean> => {
+    const persistir = async (local: BriefProyecto, enviado = false): Promise<boolean> => {
         setEstadoGuardado("guardando");
         try {
-            await guardarEnBase(local);
+            await guardarEnBase(local, enviado, `${progreso.respondidas} de ${progreso.total} preguntas respondidas.`);
             setEstadoGuardado("guardado");
             return true;
         } catch (e) {
@@ -169,15 +154,11 @@ export default function BriefForm({ proyecto, form, esBrief, guardarEnBase, onCo
         setEnviando(true);
         if (timer.current) clearTimeout(timer.current);
         const final: BriefProyecto = { ...ultimo.current, estado: "completado", completado_at: new Date().toISOString() };
-        const ok = await persistir(final);
+        const ok = await persistir(final, true);
         setEnviando(false);
         if (!ok) { toast.error("No se pudo enviar. Revisá tu conexión y probá de nuevo."); return; }
         setBrief(final);
         setEditandoCompletado(false);
-        logsProyectoStore.create({
-            proyecto_id: proyecto.id, titulo: esBrief ? "El cliente completó el brief" : `El cliente completó el formulario: ${(form as BriefProyecto & { titulo?: string }).titulo || ""}`,
-            descripcion: `${progreso.respondidas} de ${progreso.total} preguntas respondidas.`, fecha: aISO(new Date()),
-        }).catch(() => {});
         toast.success("¡Gracias! Recibimos tus respuestas.");
         onCompletado(final);
         window.scrollTo({ top: 0, behavior: "smooth" });

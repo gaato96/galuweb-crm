@@ -33,6 +33,7 @@ export interface SubpasoTarea {
 export type EstadoCotizacion = "borrador" | "enviada" | "aceptada" | "rechazada" | "archivada";
 export type TipoCotizacion = "web" | "webapp";
 export type TipoFinanza = "ingreso" | "ads" | "gasto" | "herramienta";
+export type Moneda = "USD" | "ARS";
 export type TipoRecurso = "link" | "video" | "archivo" | "curso" | "plugin" | "inspiracion";
 
 export type TipoInfraestructura = "hosting" | "dominio";
@@ -418,6 +419,11 @@ export interface Proyecto {
     // Gestión: plazos, dinero, material compartido y brief
     fecha_inicio?: string | null;
     monto_total?: number;
+    moneda?: Moneda;
+    /** El día que se marcó como finalizado: desde ahí corre la posventa. */
+    fecha_cierre?: string | null;
+    /** Toque hecho → el día que se hizo. */
+    posventa?: Partial<Record<PasoPosventa, string>>;
     cotizacion_id?: string | null;
     links?: LinkProyecto[];
     brief?: BriefProyecto | null;
@@ -601,6 +607,14 @@ export interface Cotizacion {
     plan_pago?: PlanPagoItem[] | null;
     fecha_emision?: string | null;   // ISO (YYYY-MM-DD). Si falta, el PDF usa created_at.
     validez_dias?: number | null;
+    moneda?: Moneda;
+    /** El link que se le manda al cliente: /c/<token>. */
+    token_publico?: string | null;
+    vista_at?: string | null;
+    vistas?: number;
+    aceptada_at?: string | null;
+    aceptada_por?: string;
+    respuesta_cliente?: string;
     cliente?: Cliente;
 }
 
@@ -618,8 +632,31 @@ export interface Finanza {
     fecha_cobrado?: string | null;
     es_recurrente?: boolean;
     grupo_cuota?: string | null;
+    moneda?: Moneda;
+    /** Si salió de cobrar un abono. */
+    abono_id?: string | null;
+    /** Gasto fijo dado de baja: último día en que contó. */
+    recurrente_hasta?: string | null;
     proyecto?: Proyecto;
 }
+
+export interface Abono {
+    id: string;
+    created_at: string;
+    cliente_id: string | null;
+    nombre: string;
+    tel: string;
+    servicio: "mantenimiento" | "vivomenu" | "sarvo" | "hosting" | "otro";
+    monto: number;
+    moneda: Moneda;
+    frecuencia: "mensual" | "anual";
+    proximo_cobro: string;
+    dia_cobro: number | null;
+    estado: "activo" | "pausado" | "cancelado";
+    notas: string;
+}
+
+export type PasoPosventa = "resena" | "referido" | "mantenimiento";
 
 export interface BriefRespuesta {
     pregunta: string;

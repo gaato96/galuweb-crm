@@ -20,6 +20,7 @@
 
 import type { Prospecto, EscaneoSarvo, SegmentoTurnos } from "./types";
 import { ESCANEO_SARVO_VACIO } from "./types";
+import { conTexto, configVentas, type Variables } from "./config-mensajes";
 
 const sinTildes = (s: string) =>
     (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
@@ -541,7 +542,40 @@ function primeraLinea(p: Prospecto): string {
     return dato ? `${dato}.` : "";
 }
 
-export function generarMensajeTurnos(paso: PasoTurnos, p: Prospecto, canal: CanalTurnos = canalTurnos(p), precio = PRECIO_NIVEL_1): string {
+export const precioTurnos = () => configVentas().precios.turnos || PRECIO_NIVEL_1;
+
+export function variablesTurnos(p: Prospecto): Variables {
+    const r = rubroTurnosDe(p);
+    return {
+        saludo: `${hola(p)} ${soyGaston(p)}`,
+        nombre: primerNombre(p),
+        negocio: nombreCorto(p.negocio),
+        demo: linkDemo(p),
+        recurso: linkRecurso(p),
+        precio: precioTurnos(),
+        clientes: r?.cliente || "clientes",
+        rubro: r?.para || "negocios con turnos",
+        colegas: r?.quienes || "profesionales con turnos",
+    };
+}
+
+/** El primer mensaje cambia según quién contesta y si ya tiene su página: cada versión se edita aparte. */
+export function claveTurnos(paso: PasoTurnos, p: Prospecto): string {
+    if (paso === "m1") {
+        if (segmentoDe(p) === "centro" && !primerNombre(p)) return "turnos.m1_recepcion";
+        return `turnos.m1.${segmentoDe(p) === "centro" ? "centro" : "solo"}.${nivelDe(p)}`;
+    }
+    return paso === "fu2" ? `turnos.fu2.${nivelDe(p)}` : `turnos.${paso}`;
+}
+
+/** El texto editado en Configuración, o el que trae el código. */
+export function generarMensajeTurnos(paso: PasoTurnos, p: Prospecto, canal: CanalTurnos = canalTurnos(p)): string {
+    // Al que vino presentado se le nombra quién lo presentó: eso no entra en un texto fijo.
+    if (paso === "m1" && sarvoDe(p).presentado_por.trim()) return mensajeBaseTurnos(paso, p, canal);
+    return conTexto(claveTurnos(paso, p), variablesTurnos(p), () => mensajeBaseTurnos(paso, p, canal));
+}
+
+export function mensajeBaseTurnos(paso: PasoTurnos, p: Prospecto, canal: CanalTurnos = canalTurnos(p)): string {
     const r = rubroTurnosDe(p);
     const sarvo = sarvoDe(p);
     const seg = segmentoDe(p);
@@ -567,7 +601,7 @@ export function generarMensajeTurnos(paso: PasoTurnos, p: Prospecto, canal: Cana
     // sino Y". Si un mensaje empieza a sonar a folleto, está mal.
     switch (paso) {
         case "m1": {
-            if (seg === "centro" && !nombre) return generarMensajeTurnos("m1_recepcion", p, canal);
+            if (seg === "centro" && !nombre) return mensajeBaseTurnos("m1_recepcion", p, canal);
 
             const apertura = presentado
                 ? `${hola(p)} ${soy} ${presentado} me pasó tu contacto.`
@@ -614,7 +648,7 @@ export function generarMensajeTurnos(paso: PasoTurnos, p: Prospecto, canal: Cana
             return `Buenísimo! Tenés 15 minutos hoy o mañana? La dejo andando con tus horarios y te muestro dónde poner el link para que te empiecen a entrar turnos. La cargo yo, vos no tenés que configurar nada.`;
 
         case "precio":
-            return `El primer mes es gratis y la cargo yo. Después son ${precio || "[precio]"}, en pesos, y ese precio te queda fijo seis meses. Si en el mes no te entra ningún turno por la página, la apagamos y no pagás nada.${demo ? `\n\nAcá la podés probar como si fueras ${comoCliente}: ${demo}` : ""}`;
+            return `El primer mes es gratis y la cargo yo. Después son ${precioTurnos() || "[precio]"}, en pesos, y ese precio te queda fijo seis meses. Si en el mes no te entra ningún turno por la página, la apagamos y no pagás nada.${demo ? `\n\nAcá la podés probar como si fueras ${comoCliente}: ${demo}` : ""}`;
 
         case "referido":
             return [

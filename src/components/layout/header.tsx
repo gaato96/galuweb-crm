@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { Menu, X, Search, LogOut } from "lucide-react";
+import { Menu, X, LogOut } from "lucide-react";
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
@@ -10,7 +10,11 @@ import Logo from "./logo";
 import NotificationsPanel from "@/components/notifications-panel";
 
 const PAGE_TITLES: Record<string, string> = {
-    "/": "Dashboard",
+    "/": "Hoy",
+    "/metricas": "Métricas",
+    "/posventa": "Posventa",
+    "/abonos": "Abonos",
+    "/configuracion": "Configuración",
     "/ideas": "Ideas & Oportunidades",
     "/mis-proyectos": "Mis Proyectos SaaS",
     "/rutinas": "Rutinas & Hábitos",
@@ -19,11 +23,10 @@ const PAGE_TITLES: Record<string, string> = {
     "/scraper": "Scraper Leads",
     "/proyectos": "Proyectos Clientes",
     "/cotizaciones": "Cotizaciones",
-    "/briefs": "Briefs",
     "/tickets": "Tickets de Soporte",
     "/tareas": "Tareas & Operativa",
     "/finanzas": "Finanzas",
-    "/infraestructura": "Infraestructura",
+    "/infraestructura": "Dominios y hosting",
     "/marketing": "Marketing",
     "/recursos": "Recursos",
 };
@@ -68,14 +71,6 @@ export default function Header() {
                 </div>
 
                 <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-                    <div className="relative hidden md:block">
-                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                        <input
-                            type="text"
-                            placeholder="Buscar en CRM..."
-                            className="w-[180px] lg:w-[220px] h-9 pl-9 pr-3 rounded-xl bg-secondary/60 border border-border text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all"
-                        />
-                    </div>
                     <NotificationsPanel />
                     <div className="flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-br from-primary via-indigo-600 to-cyan-500 text-[11px] font-extrabold text-white shadow-md shadow-primary/20 shrink-0">
                         AG

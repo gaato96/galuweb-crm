@@ -11,7 +11,7 @@ import {
 } from "@/lib/proyecto-gestion";
 import { fasesDe } from "@/lib/proyectos-estado";
 import { toast } from "sonner";
-import type { Proyecto, Tarea, Cliente, TipoProyecto, Cotizacion } from "@/lib/types";
+import type { Proyecto, Tarea, Cliente, TipoProyecto, Cotizacion, Moneda } from "@/lib/types";
 import { FASES_POR_TIPO, TIPO_PROYECTO_LABELS } from "@/lib/types";
 
 const ESTADO_BADGE: Record<string, string> = {
@@ -73,7 +73,7 @@ function ProyectoCard({
                 </span>
                 {Number(proyecto.monto_total) > 0 && (
                     <span className="text-[10px] px-2 py-0.5 rounded-full border border-border bg-secondary/60 text-foreground font-bold flex items-center gap-1">
-                        <DollarSign className="w-3 h-3 text-emerald-400" /> {formatCurrency(Number(proyecto.monto_total))}
+                        <DollarSign className="w-3 h-3 text-emerald-400" /> {formatCurrency(Number(proyecto.monto_total), proyecto.moneda)}
                     </span>
                 )}
                 {pendientes > 0 && (
@@ -115,6 +115,7 @@ function NuevoProyectoModal({
         fecha_inicio: hoy,
         fecha_entrega: sumarDias(hoy, 21),
         monto_total: 0,
+        moneda: "USD" as Moneda,
         cotizacion_id: "",
         conPlan: true,
         anticipoPct: 50,
@@ -144,6 +145,7 @@ function NuevoProyectoModal({
                         ...f,
                         cotizacion_id: sugerida.id,
                         monto_total: f.monto_total || Number(sugerida.total) || 0,
+                        moneda: sugerida.moneda || "USD",
                         tipo_proyecto: sugerida.tipo_cotizacion === "webapp" ? "webapp" : f.tipo_proyecto,
                     });
                 }
@@ -181,6 +183,7 @@ function NuevoProyectoModal({
                 fecha_inicio: form.fecha_inicio,
                 fecha_entrega: form.fecha_entrega || null,
                 monto_total: Number(form.monto_total) || 0,
+                moneda: form.moneda,
                 cotizacion_id: form.cotizacion_id || null,
                 plan: form.conPlan ? {
                     anticipoPct: form.anticipoPct, cuotas: form.cuotas,
@@ -272,20 +275,26 @@ function NuevoProyectoModal({
                                         value={form.cotizacion_id}
                                         onChange={(e) => {
                                             const c = cotizaciones.find((x) => x.id === e.target.value);
-                                            setForm({ ...form, cotizacion_id: e.target.value, monto_total: c ? Number(c.total) : form.monto_total });
+                                            setForm({ ...form, cotizacion_id: e.target.value, monto_total: c ? Number(c.total) : form.monto_total, moneda: c ? c.moneda || "USD" : form.moneda });
                                         }}
                                         className={inputCls}
                                     >
                                         <option value="">Sin vincular</option>
                                         {cotizaciones.map((c) => (
-                                            <option key={c.id} value={c.id}>{formatCurrency(Number(c.total))} · {c.estado} · {new Date(c.created_at).toLocaleDateString("es-AR")}</option>
+                                            <option key={c.id} value={c.id}>{formatCurrency(Number(c.total), c.moneda)} · {c.estado} · {new Date(c.created_at).toLocaleDateString("es-AR")}</option>
                                         ))}
                                     </select>
                                 </div>
                             )}
                             <div>
                                 <label className={labelCls}>Monto total</label>
-                                <input type="number" min={0} value={form.monto_total || ""} onChange={(e) => setForm({ ...form, monto_total: Number(e.target.value) })} placeholder="0" className={cn(inputCls, "font-bold")} />
+                                <div className="flex gap-2">
+                                    <input type="number" min={0} value={form.monto_total || ""} onChange={(e) => setForm({ ...form, monto_total: Number(e.target.value) })} placeholder="0" className={cn(inputCls, "font-bold")} />
+                                    <select aria-label="Moneda" value={form.moneda} onChange={(e) => setForm({ ...form, moneda: e.target.value as Moneda })} className={cn(inputCls, "w-24 shrink-0")}>
+                                        <option value="USD">USD</option>
+                                        <option value="ARS">ARS</option>
+                                    </select>
+                                </div>
                             </div>
                             <label className="flex items-center gap-2 text-xs font-bold text-foreground self-end h-10">
                                 <input type="checkbox" checked={form.conPlan} onChange={(e) => setForm({ ...form, conPlan: e.target.checked })} className="w-4 h-4" />
@@ -317,7 +326,7 @@ function NuevoProyectoModal({
                                         <div key={i} className="flex items-center justify-between px-3 py-2 text-xs">
                                             <span className="text-foreground truncate">{c.descripcion.split(" — ")[1]}</span>
                                             <span className="text-muted-foreground">{fechaCorta(c.fecha_cobro)}</span>
-                                            <span className={cn("font-bold", c.cobrado ? "text-emerald-400" : "text-amber-400")}>{formatCurrency(c.monto)}</span>
+                                            <span className={cn("font-bold", c.cobrado ? "text-emerald-400" : "text-amber-400")}>{formatCurrency(c.monto, form.moneda)}</span>
                                         </div>
                                     ))}
                                 </div>

@@ -92,12 +92,12 @@ export default function ResumenTab({ ctx }: { ctx: ProyectoCtx }) {
                         <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5"><DollarSign className="w-4 h-4" /> Cobrado</span>
                         <ChevronRight className="w-4 h-4 text-emerald-400" />
                     </div>
-                    <p className="text-2xl font-black text-foreground">{formatCurrency(cobros.cobrado)}<span className="text-xs text-muted-foreground font-bold"> / {formatCurrency(cobros.total)}</span></p>
+                    <p className="text-2xl font-black text-foreground">{formatCurrency(cobros.cobrado, proyecto.moneda)}<span className="text-xs text-muted-foreground font-bold"> / {formatCurrency(cobros.total, proyecto.moneda)}</span></p>
                     <div className="h-2 rounded-full bg-secondary overflow-hidden">
                         <div className="h-full rounded-full bg-emerald-500" style={{ width: `${cobros.pctCobrado}%` }} />
                     </div>
                     <p className="text-[10px] text-muted-foreground truncate">
-                        {cobros.proximo ? <>Próximo: <strong className="text-foreground">{formatCurrency(Number(cobros.proximo.monto))}</strong> el {fechaCorta(cobros.proximo.fecha_cobro)}</> : cobros.total > 0 ? "Sin cobros pendientes" : "Sin monto cargado"}
+                        {cobros.proximo ? <>Próximo: <strong className="text-foreground">{formatCurrency(Number(cobros.proximo.monto), proyecto.moneda)}</strong> el {fechaCorta(cobros.proximo.fecha_cobro)}</> : cobros.total > 0 ? "Sin cobros pendientes" : "Sin monto cargado"}
                     </p>
                 </button>
 
