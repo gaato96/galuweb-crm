@@ -21,6 +21,10 @@ import { storageStore } from "@/lib/store";
 import { Upload, FileText, Sparkles, Loader2, ExternalLink } from "lucide-react";
 
 const MAX_VISIBLE_CARDS = 3;
+/** Ya terminaron: en el pipeline van en una línea, y la lista completa está en la tabla. */
+const ETAPAS_CERRADAS: EtapaCliente[] = ["cliente_finalizado", "no_interesado"];
+const FILAS_POR_PAGINA = 25;
+type FiltroEtapa = EtapaCliente | "activos" | "all";
 
 // --- Nuevo Cliente Modal ---
 function NuevoClienteModal({
@@ -1155,7 +1159,7 @@ function DroppableEtapaColumn({ etapa, children, count, isExpanded, onToggleExpa
                 </span>
                 <span className="text-xs text-muted-foreground">{count}</span>
             </div>
-            <div className="space-y-2">
+            <div className={cn("space-y-2", isExpanded && "max-h-[420px] overflow-y-auto pr-1 custom-scrollbar")}>
                 {visibleChildren}
             </div>
             {hiddenCount > 0 && (
@@ -1174,6 +1178,21 @@ function DroppableEtapaColumn({ etapa, children, count, isExpanded, onToggleExpa
     );
 }
 
+/** Una etapa cerrada: se puede soltar una tarjeta encima, pero no se abre hacia abajo. */
+function EtapaCerrada({ etapa, count, onVer }: { etapa: EtapaCliente; count: number; onVer: () => void }) {
+    const { setNodeRef, isOver } = useDroppable({ id: etapa });
+    return (
+        <button
+            ref={setNodeRef}
+            onClick={onVer}
+            className={cn("w-full flex items-center justify-between gap-2 rounded-xl border border-border bg-card/50 p-3 min-h-[52px] text-left transition-colors hover:border-primary/40", isOver && "border-primary/50 bg-primary/5")}
+        >
+            <span className={cn("text-xs px-2.5 py-1 rounded-full border font-medium", ETAPA_COLORS[etapa])}>{ETAPA_LABELS[etapa]}</span>
+            <span className="text-xs text-muted-foreground tabular-nums">{count} · Ver lista</span>
+        </button>
+    );
+}
+
 // --- Main Page ---
 // --- Main Content ---
 function ClientesContent() {
@@ -1187,7 +1206,8 @@ function ClientesContent() {
     const [search, setSearch] = useState("");
     const [viewMode, setViewMode] = useState<"pipeline" | "table">("pipeline");
     const [expandedColumns, setExpandedColumns] = useState<Record<string, boolean>>({});
-    const [etapaFilter, setEtapaFilter] = useState<EtapaCliente | "all">("all");
+    const [etapaFilter, setEtapaFilter] = useState<FiltroEtapa>("activos");
+    const [filas, setFilas] = useState(FILAS_POR_PAGINA);
     const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
 
     const sensors = useSensors(
@@ -1299,8 +1319,10 @@ function ClientesContent() {
     );
 
     const tableFiltered = filtered.filter(
-        (c) => etapaFilter === "all" || c.etapa === etapaFilter
+        (c) => etapaFilter === "all" || (etapaFilter === "activos" ? !ETAPAS_CERRADAS.includes(c.etapa) : c.etapa === etapaFilter)
     );
+    const activos = filtered.filter((c) => !ETAPAS_CERRADAS.includes(c.etapa)).length;
+    const filtrarEtapa = (f: FiltroEtapa) => { setEtapaFilter(f); setFilas(FILAS_POR_PAGINA); };
 
     if (!mounted) {
         return (
@@ -1322,7 +1344,7 @@ function ClientesContent() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                     <h2 className="text-xl sm:text-2xl font-bold text-foreground">Pipeline de Clientes</h2>
-                    <p className="text-xs sm:text-sm text-muted-foreground">{clientes.length} contactos en total</p>
+                    <p className="text-xs sm:text-sm text-muted-foreground">{clientes.filter((c) => !ETAPAS_CERRADAS.includes(c.etapa)).length} activos de {clientes.length} contactos</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                     {/* View Mode Toggle */}
@@ -1375,7 +1397,7 @@ function ClientesContent() {
                                     <h3 className="text-sm font-semibold text-foreground uppercase tracking-wider">{fase.label}</h3>
                                 </div>
                                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-                                    {FASES_PIPELINE[fase.key].map((etapa) => {
+                                    {FASES_PIPELINE[fase.key].filter((e) => !ETAPAS_CERRADAS.includes(e)).map((etapa) => {
                                         const etapaClientes = filtered.filter((c) => c.etapa === etapa);
                                         return (
                                             <DroppableEtapaColumn
@@ -1401,6 +1423,19 @@ function ClientesContent() {
                                 </div>
                             </div>
                         ))}
+                        <div>
+                            <h3 className="text-sm font-semibold text-muted-foreground mb-3">Cerrados</h3>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                {ETAPAS_CERRADAS.map((etapa) => (
+                                    <EtapaCerrada
+                                        key={etapa}
+                                        etapa={etapa}
+                                        count={filtered.filter((c) => c.etapa === etapa).length}
+                                        onVer={() => { filtrarEtapa(etapa); setViewMode("table"); window.scrollTo({ top: 0 }); }}
+                                    />
+                                ))}
+                            </div>
+                        </div>
                     </div>
                 </DndContext>
             )}
@@ -1412,7 +1447,16 @@ function ClientesContent() {
                     <div className="flex items-center gap-2 flex-wrap">
                         <Filter className="w-4 h-4 text-muted-foreground" />
                         <button
-                            onClick={() => setEtapaFilter("all")}
+                            onClick={() => filtrarEtapa("activos")}
+                            className={cn(
+                                "px-3 py-1.5 rounded-full text-xs font-medium border transition-all",
+                                etapaFilter === "activos" ? "bg-primary text-primary-foreground border-primary shadow-sm" : "bg-secondary/50 text-muted-foreground border-border hover:border-primary/30 hover:text-foreground"
+                            )}
+                        >
+                            Activos ({activos})
+                        </button>
+                        <button
+                            onClick={() => filtrarEtapa("all")}
                             className={cn(
                                 "px-3 py-1.5 rounded-full text-xs font-medium border transition-all",
                                 etapaFilter === "all" ? "bg-primary text-primary-foreground border-primary shadow-sm" : "bg-secondary/50 text-muted-foreground border-border hover:border-primary/30 hover:text-foreground"
@@ -1426,7 +1470,7 @@ function ClientesContent() {
                             return (
                                 <button
                                     key={etapa}
-                                    onClick={() => setEtapaFilter(etapa)}
+                                    onClick={() => filtrarEtapa(etapa)}
                                     className={cn(
                                         "px-3 py-1.5 rounded-full text-xs font-medium border transition-all",
                                         etapaFilter === etapa ? cn(ETAPA_COLORS[etapa], "shadow-sm") : "bg-secondary/50 text-muted-foreground border-border hover:border-primary/30 hover:text-foreground"
@@ -1456,11 +1500,11 @@ function ClientesContent() {
                                     {tableFiltered.length === 0 && (
                                         <tr>
                                             <td colSpan={6} className="text-center py-12 text-muted-foreground text-sm">
-                                                No se encontraron contactos{etapaFilter !== "all" ? ` en ${ETAPA_LABELS[etapaFilter]}` : ""}.
+                                                No se encontraron contactos{etapaFilter === "all" || etapaFilter === "activos" ? "" : ` en ${ETAPA_LABELS[etapaFilter]}`}.
                                             </td>
                                         </tr>
                                     )}
-                                    {tableFiltered.map((c) => (
+                                    {tableFiltered.slice(0, filas).map((c) => (
                                         <tr key={c.id} className="group hover:bg-secondary/20 transition-colors">
                                             {/* Cliente */}
                                             <td className="px-4 py-3">
@@ -1545,6 +1589,11 @@ function ClientesContent() {
                                 </tbody>
                             </table>
                         </div>
+                        {tableFiltered.length > filas && (
+                            <button onClick={() => setFilas(filas + FILAS_POR_PAGINA)} className="w-full py-3 border-t border-border text-xs font-bold text-primary">
+                                Ver más ({tableFiltered.length - filas} restantes)
+                            </button>
+                        )}
                     </div>
                 </div>
             )}

@@ -133,6 +133,17 @@ export const proyectosStore = {
         const { error } = await supabase.from("proyectos").delete().eq("id", id);
         if (error) throw error;
     },
+    /** Con sus tareas: la base solo las desvincula, y quedaban sueltas apareciendo en Hoy. */
+    deleteConTareas: async (id: string): Promise<void> => {
+        const { data, error } = await supabase.from("tareas").select("id").eq("proyecto_id", id);
+        if (error) throw error;
+        await proyectosStore.delete(id);
+        const ids = (data || []).map((t: { id: string }) => t.id);
+        if (ids.length) {
+            const { error: e } = await supabase.from("tareas").delete().in("id", ids);
+            if (e) throw e;
+        }
+    },
 };
 
 // --- Tareas ---

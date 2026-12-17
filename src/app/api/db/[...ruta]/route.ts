@@ -54,7 +54,8 @@ async function reenviar(req: NextRequest, { params }: { params: { ruta: string[]
     const res = await fetch(`${base}/rest/v1/${params.ruta[0]}${consulta(req)}`, {
         method: req.method,
         headers,
-        body: conCuerpo ? await req.text() : undefined,
+        // Los DELETE llegan sin cuerpo, y reenviar uno vacío ("") hace fallar el pedido.
+        body: (conCuerpo && (await req.text())) || undefined,
         cache: "no-store",
     });
 

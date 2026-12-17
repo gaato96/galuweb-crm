@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { cn, formatDate } from "@/lib/utils";
 import { tareasStore, proyectosStore, mensajeError } from "@/lib/store";
+import { idsEnPausa } from "@/lib/proyectos-estado";
 import type { Tarea, Prioridad, EstadoTarea, CategoriaTarea, BloqueTarea, Proyecto } from "@/lib/types";
 import { PRIORIDAD_COLORS, ESTADO_TAREA_COLORS, BLOQUE_COLORS } from "@/lib/types";
 import { toast } from "sonner";
@@ -268,6 +269,7 @@ function TareasContent() {
     const searchParams = useSearchParams();
     const [tareas, setTareas] = useState<Tarea[]>([]);
     const [proyectos, setProyectos] = useState<Proyecto[]>([]);
+    const [verPausadas, setVerPausadas] = useState(false);
     const [mounted, setMounted] = useState(false);
     const [viewMode, setViewMode] = useState<"kanban" | "lista">("kanban");
     const [selectedTarea, setSelectedTarea] = useState<Tarea | null>(null);
@@ -408,6 +410,11 @@ function TareasContent() {
     if (filterProyecto !== "todos") {
         filteredTareas = filteredTareas.filter(t => t.proyecto_id === filterProyecto);
     }
+    // Las de proyectos pausados se guardan aparte. Si elegís ese proyecto en el filtro, se ven.
+    const enPausa = idsEnPausa(proyectos);
+    const esPausada = (t: Tarea) => !!t.proyecto_id && enPausa.has(t.proyecto_id);
+    const cantPausadas = filterProyecto === "todos" ? filteredTareas.filter(esPausada).length : 0;
+    if (cantPausadas > 0 && !verPausadas) filteredTareas = filteredTareas.filter(t => !esPausada(t));
 
     return (
         <div className="p-6 space-y-6 animate-fade-in pb-20">
@@ -418,6 +425,11 @@ function TareasContent() {
                         <CheckSquare className="w-6 h-6 text-primary" /> Tablero de Tareas
                     </h2>
                     <p className="text-sm text-muted-foreground">{filteredTareas.length} tareas activas</p>
+                    {cantPausadas > 0 && (
+                        <button onClick={() => setVerPausadas(!verPausadas)} className="py-1 text-xs font-semibold text-primary">
+                            {verPausadas ? "Ocultar" : "Ver"} {cantPausadas} de proyectos pausados
+                        </button>
+                    )}
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap">

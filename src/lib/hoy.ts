@@ -13,6 +13,7 @@ import { CUOTA_DIARIA, nombreCorto } from "./turnos";
 import { SERVICIO_LABELS, cobrosPendientes, monedaDe } from "./finanzas";
 import { diasEntre, respuestasSinContexto } from "./proyecto-gestion";
 import { proximoToque } from "./posventa";
+import { idsEnPausa } from "./proyectos-estado";
 import { aFecha, formatCurrency } from "./utils";
 
 /** Los tres productos que se venden hoy. Los sistemas archivados no molestan acá. */
@@ -202,7 +203,9 @@ export function armarHoy(d: DatosHoy, hoy: string): ItemHoy[] {
     }
 
     // ── Tareas y vencimientos ──
+    const enPausa = idsEnPausa(d.proyectos);
     for (const t of d.tareas) {
+        if (t.proyecto_id && enPausa.has(t.proyecto_id)) continue;
         if (t.estado === "completada" || !t.fecha_vencimiento || t.tipo_tarea === "recurrente") continue;
         const dias = diasEntre(hoy, t.fecha_vencimiento);
         if (dias > 0) continue;

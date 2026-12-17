@@ -145,15 +145,12 @@ export default function MisProyectoDetailPage() {
     const activeDoc = documentosList.find(d => d.id === selectedDocId) || documentosList[0];
 
     // ── Handlers ────────────────────────────────────────────────────────────
-    const toggleEstadoProyecto = async () => {
-        const estados: Proyecto["estado"][] = ["activo", "pausado", "finalizado"];
-        const nextIdx = (estados.indexOf(proyecto.estado) + 1) % estados.length;
-        const nextState = estados[nextIdx];
+    const cambiarEstadoProyecto = async (estado: Proyecto["estado"]) => {
         try {
-            await proyectosStore.update(proyecto.id, { estado: nextState });
-            setProyecto({ ...proyecto, estado: nextState });
-            toast.success(`Estado cambiado a "${nextState}"`);
-        } catch { toast.error("Error al actualizar estado"); }
+            await proyectosStore.update(proyecto.id, { estado });
+            setProyecto({ ...proyecto, estado });
+            toast.success(estado === "pausado" ? "Pausado: sus tareas no aparecen en Hoy hasta que lo reactives" : estado === "activo" ? "Proyecto activo" : "Proyecto terminado");
+        } catch (e) { toast.error(mensajeError(e)); }
     };
 
     const toggleFaseLocal = (index: number) => {
@@ -364,7 +361,7 @@ export default function MisProyectoDetailPage() {
 
     // Un único cálculo de "dónde estoy parado", igual al de la lista.
     const estadoProyecto = calcularEstado({ ...proyecto, fases: localFases }, tareas, logs);
-    const quieto = (estadoProyecto.diasSinMovimiento ?? 0) > 14 && estadoProyecto.salud !== "terminado";
+    const quieto = (estadoProyecto.diasSinMovimiento ?? 0) > 14 && proyecto.estado === "activo" && estadoProyecto.salud !== "terminado";
 
     return (
         <div className="p-3 sm:p-6 space-y-5 animate-fade-in pb-20 max-w-7xl mx-auto">
@@ -384,13 +381,16 @@ export default function MisProyectoDetailPage() {
                                 <Rocket className="w-5 h-5 text-primary shrink-0" />
                                 {proyecto.nombre}
                             </h1>
-                            <button
-                                onClick={toggleEstadoProyecto}
-                                className={cn("text-[9px] px-2.5 py-0.5 rounded-full border font-bold uppercase tracking-wider transition-all hover:scale-105 active:scale-95 cursor-pointer shrink-0", ESTADO_BADGE[proyecto.estado])}
-                                title="Hacé clic para cambiar estado"
+                            <select
+                                aria-label="Estado del proyecto"
+                                value={proyecto.estado}
+                                onChange={(e) => cambiarEstadoProyecto(e.target.value as Proyecto["estado"])}
+                                className={cn("h-8 text-[11px] px-2 rounded-full border font-bold cursor-pointer shrink-0 [&>option]:bg-card [&>option]:text-foreground", ESTADO_BADGE[proyecto.estado])}
                             >
-                                {proyecto.estado}
-                            </button>
+                                <option value="activo">Activo</option>
+                                <option value="pausado">Pausado</option>
+                                <option value="finalizado">Terminado</option>
+                            </select>
                         </div>
                         <p className="text-xs text-muted-foreground truncate">
                             Proyecto Propio · <strong className="text-foreground/80">{TIPO_PROPIO_LABELS[tipoPropio]}</strong>

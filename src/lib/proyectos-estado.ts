@@ -12,7 +12,7 @@ export type Salud = "en_marcha" | "atencion" | "frenado" | "sin_empezar" | "term
 export const SALUD_LABELS: Record<Salud, string> = {
     en_marcha: "En marcha",
     atencion: "Necesita atención",
-    frenado: "Frenado",
+    frenado: "Pausado",
     sin_empezar: "Sin empezar",
     terminado: "Terminado",
 };
@@ -20,7 +20,7 @@ export const SALUD_LABELS: Record<Salud, string> = {
 export const SALUD_COLORS: Record<Salud, string> = {
     en_marcha: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
     atencion: "bg-amber-500/15 text-amber-300 border-amber-500/30",
-    frenado: "bg-rose-500/15 text-rose-300 border-rose-500/30",
+    frenado: "bg-slate-500/15 text-slate-300 border-slate-500/30",
     sin_empezar: "bg-slate-500/15 text-slate-300 border-slate-500/30",
     terminado: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
 };
@@ -40,6 +40,14 @@ export interface EstadoProyecto {
     ultimaActividad: string | null;  // fecha ISO
     diasSinMovimiento: number | null;
     salud: Salud;
+}
+
+/**
+ * Los proyectos pausados o finalizados: sus tareas no se piden en Hoy ni en el
+ * tablero. Al reactivar el proyecto vuelven solas, con las fechas que tenían.
+ */
+export function idsEnPausa(proyectos: Pick<Proyecto, "id" | "estado">[]): Set<string> {
+    return new Set(proyectos.filter((p) => p.estado !== "activo").map((p) => p.id));
 }
 
 /** Las fases guardadas, o las del tipo de proyecto si nunca se configuraron. */

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
     Plus, Rocket, Sparkles, AlertTriangle, Clock, ChevronRight,
-    CheckSquare, Loader2, X,
+    Check, CheckSquare, Loader2, Pause, Play, Trash2, X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { proyectosStore, tareasStore, logsProyectoStore, mensajeError } from "@/lib/store";
@@ -21,7 +21,7 @@ const TIPO_PROPIO_LABELS: Record<TipoProyectoPropio, string> = {
     saas: "SaaS / Producto",
 };
 
-type Filtro = "todos" | "atencion" | "activos" | "terminados";
+type Filtro = "curso" | "atencion" | "pausados" | "terminados" | "todos";
 
 // ── Barra segmentada de fases: la posición se ve sin leer números ────────────
 function BarraFases({ estado }: { estado: EstadoProyecto }) {
@@ -51,19 +51,25 @@ function BarraFases({ estado }: { estado: EstadoProyecto }) {
     );
 }
 
+const accionCls = "flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] hover:text-foreground border-r border-border last:border-r-0";
+
 // ── Tarjeta de proyecto ──────────────────────────────────────────────────────
 function ProyectoCard({
-    proyecto, estado, onClick,
+    proyecto, estado, onClick, onEstado, onEliminar,
 }: {
     proyecto: Proyecto; estado: EstadoProyecto; onClick: () => void;
+    onEstado: (estado: Proyecto["estado"]) => void;
+    onEliminar: () => void;
 }) {
+    const enCurso = proyecto.estado === "activo";
     const tipo = proyecto.tipo_propio || (proyecto.tipo_proyecto === "saas" ? "saas" : "web_propia");
-    const quieto = (estado.diasSinMovimiento ?? 0) > 14 && estado.salud !== "terminado";
+    const quieto = (estado.diasSinMovimiento ?? 0) > 14 && enCurso && estado.salud !== "terminado";
 
     return (
+        <div className={cn("rounded-2xl border border-border bg-card transition-colors hover:border-primary/40 flex flex-col", !enCurso && "opacity-75")}>
         <button
             onClick={onClick}
-            className="w-full text-left rounded-2xl border border-border bg-card p-4 sm:p-5 transition-all hover:border-primary/40 hover:bg-card/80 active:scale-[0.995] group flex flex-col gap-3.5 min-h-[44px]"
+            className="w-full flex-1 text-left p-4 sm:p-5 group flex flex-col gap-3.5"
         >
             {/* Nombre + salud */}
             <div className="flex items-start justify-between gap-3">
@@ -115,7 +121,7 @@ function ProyectoCard({
 
             {/* Señales */}
             <div className="flex items-center gap-3 flex-wrap text-[11px]">
-                {estado.tareasVencidas.length > 0 && (
+                {enCurso && estado.tareasVencidas.length > 0 && (
                     <span className="flex items-center gap-1 text-rose-300 font-bold">
                         <AlertTriangle className="w-3.5 h-3.5" />
                         {estado.tareasVencidas.length} vencida{estado.tareasVencidas.length !== 1 ? "s" : ""}
@@ -131,6 +137,21 @@ function ProyectoCard({
                 </span>
             </div>
         </button>
+            <div className="flex border-t border-border text-xs font-semibold text-muted-foreground">
+                {enCurso ? (
+                    <>
+                        <button onClick={() => onEstado("pausado")} className={accionCls}><Pause className="w-3.5 h-3.5" /> Pausar</button>
+                        <button onClick={() => onEstado("finalizado")} className={accionCls}><Check className="w-3.5 h-3.5" /> Terminar</button>
+                    </>
+                ) : (
+                    <button onClick={() => onEstado("activo")} className={accionCls}><Play className="w-3.5 h-3.5" /> Reactivar</button>
+                )}
+                {/* Los de clientes se borran desde su ficha: tienen cobros y portal. */}
+                {proyecto.es_interno && (
+                    <button onClick={onEliminar} className={cn(accionCls, "hover:text-rose-300")}><Trash2 className="w-3.5 h-3.5" /> Eliminar</button>
+                )}
+            </div>
+        </div>
     );
 }
 
@@ -144,7 +165,7 @@ function MisProyectosContent() {
     const [mounted, setMounted] = useState(false);
     const [showNew, setShowNew] = useState(searchParams.get("new") === "true");
     const [creando, setCreando] = useState(false);
-    const [filtro, setFiltro] = useState<Filtro>("todos");
+    const [filtro, setFiltro] = useState<Filtro>("curso");
 
     const [form, setForm] = useState({
         nombre: "",
@@ -189,16 +210,55 @@ function MisProyectosContent() {
         });
     }, [conEstado]);
 
-    const visibles = ordenados.filter(({ estado }) => {
+    // Pausado manda sobre todo: aunque tenga todas las fases completas, sigue pausado.
+    const enCurso = conEstado.filter((x) => x.proyecto.estado === "activo" && x.estado.salud !== "terminado");
+    const pausados = conEstado.filter((x) => x.proyecto.estado === "pausado");
+    const terminados = conEstado.filter((x) => x.proyecto.estado !== "pausado" && x.estado.salud === "terminado");
+
+    const visibles = ordenados.filter(({ proyecto, estado }) => {
+        if (filtro === "curso") return proyecto.estado === "activo" && estado.salud !== "terminado";
         if (filtro === "atencion") return estado.salud === "atencion";
-        if (filtro === "activos") return estado.salud === "en_marcha" || estado.salud === "sin_empezar";
-        if (filtro === "terminados") return estado.salud === "terminado" || estado.salud === "frenado";
+        if (filtro === "pausados") return proyecto.estado === "pausado";
+        if (filtro === "terminados") return proyecto.estado !== "pausado" && estado.salud === "terminado";
         return true;
     });
 
-    const totalVencidas = conEstado.reduce((s, x) => s + x.estado.tareasVencidas.length, 0);
-    const totalAtencion = conEstado.filter((x) => x.estado.salud === "atencion").length;
-    const totalPendientes = conEstado.reduce((s, x) => s + x.estado.tareasPendientes.length, 0);
+    // Las cuentas de arriba son solo de lo que está en curso.
+    const totalVencidas = enCurso.reduce((s, x) => s + x.estado.tareasVencidas.length, 0);
+    const totalAtencion = enCurso.filter((x) => x.estado.salud === "atencion").length;
+    const totalPendientes = enCurso.reduce((s, x) => s + x.estado.tareasPendientes.length, 0);
+
+    const cambiarEstado = async (p: Proyecto, estado: Proyecto["estado"], deshacer = true) => {
+        const poner = (e: Proyecto["estado"]) => setProyectos((l) => l.map((x) => (x.id === p.id ? { ...x, estado: e } : x)));
+        poner(estado);
+        try {
+            await proyectosStore.update(p.id, { estado });
+            const que = estado === "pausado" ? "pausado. Sus tareas no aparecen hasta que lo reactives" : estado === "finalizado" ? "terminado" : "otra vez en curso";
+            toast.success(
+                `${p.nombre}: ${que}`,
+                deshacer ? { duration: 8000, action: { label: "Deshacer", onClick: () => cambiarEstado({ ...p, estado }, p.estado, false) } } : undefined
+            );
+        } catch (e) {
+            poner(p.estado);
+            toast.error(mensajeError(e));
+        }
+    };
+
+    const eliminar = async (p: Proyecto) => {
+        const suyas = tareas.filter((t) => t.proyecto_id === p.id).length;
+        if (!confirm(
+            `¿Eliminar "${p.nombre}"${suyas ? ` y sus ${suyas} tareas` : ""}? También se borran sus documentos, accesos y novedades, y no se puede recuperar. Si lo vas a retomar algún día, es mejor pausarlo.`
+        )) return;
+        try {
+            await proyectosStore.deleteConTareas(p.id);
+            setProyectos((l) => l.filter((x) => x.id !== p.id));
+            setTareas((l) => l.filter((t) => t.proyecto_id !== p.id));
+            toast.success(`${p.nombre}: eliminado`);
+        } catch (e) {
+            toast.error(mensajeError(e));
+            reload();
+        }
+    };
 
     const handleCreate = async () => {
         if (!form.nombre.trim()) { toast.error("El nombre es requerido"); return; }
@@ -251,10 +311,11 @@ function MisProyectosContent() {
     }
 
     const FILTROS: { id: Filtro; label: string; badge?: number }[] = [
-        { id: "todos", label: "Todos", badge: conEstado.length },
+        { id: "curso", label: "En curso", badge: enCurso.length },
         { id: "atencion", label: "Necesitan atención", badge: totalAtencion || undefined },
-        { id: "activos", label: "En marcha" },
-        { id: "terminados", label: "Frenados y terminados" },
+        { id: "pausados", label: "Pausados", badge: pausados.length || undefined },
+        { id: "terminados", label: "Terminados", badge: terminados.length || undefined },
+        { id: "todos", label: "Todos" },
     ];
 
     return (
@@ -266,7 +327,7 @@ function MisProyectosContent() {
                         <Rocket className="w-5 h-5 sm:w-6 sm:h-6 text-primary shrink-0" /> Mis Proyectos
                     </h2>
                     <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-                        {totalPendientes} tareas pendientes en {conEstado.length} proyectos
+                        {totalPendientes} tareas pendientes en {enCurso.length} proyectos en curso
                     </p>
                 </div>
                 <button
@@ -422,6 +483,8 @@ function MisProyectosContent() {
                             proyecto={proyecto}
                             estado={estado}
                             onClick={() => router.push(`/mis-proyectos/${proyecto.id}`)}
+                            onEstado={(e) => cambiarEstado(proyecto, e)}
+                            onEliminar={() => eliminar(proyecto)}
                         />
                     ))}
                 </div>
