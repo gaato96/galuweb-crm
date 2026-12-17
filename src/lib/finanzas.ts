@@ -1,6 +1,6 @@
 // ============================================================
-// Cuentas de Finanzas — un solo lugar, para que el panel de Hoy, la pantalla
-// de Finanzas y el resumen diario den siempre el mismo número.
+// Cuentas de Finanzas — un solo lugar, para que Hoy y la pantalla de
+// Finanzas den siempre el mismo número.
 //
 // Reglas (2026-12-17):
 //   · Pesos y dólares nunca se suman entre sí: se muestran por separado.

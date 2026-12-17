@@ -14,14 +14,13 @@ import { PRECIO_PAGINA, editablesAloj } from "@/lib/alojamientos-mensajes";
 import { editablesVivo } from "@/lib/vivomenu-mensajes";
 import { editablesTurnos } from "@/lib/turnos-respuestas";
 
-interface Estado { claveSecreta: boolean; modulos: boolean; baseCerrada: boolean; cron: boolean; mail: boolean }
+interface Estado { claveSecreta: boolean; modulos: boolean; baseCerrada: boolean; cron: boolean }
 
 const PASOS: { id: keyof Estado; ok: string; falta: string }[] = [
     { id: "modulos", ok: "Las tablas de los módulos nuevos están creadas", falta: "Falta correr 20261217_1_modulos_nuevos.sql en Supabase. Sin eso no se guardan abonos, precios, mensajes ni posventa." },
     { id: "claveSecreta", ok: "La clave secreta del servidor está cargada", falta: "Falta SUPABASE_SERVICE_ROLE_KEY en Vercel. Va antes de cerrar la base." },
     { id: "baseCerrada", ok: "La base está cerrada para la clave pública", falta: "La base sigue abierta. Con la clave secreta ya cargada, corré 20261217_2_cierre_seguridad.sql en Supabase." },
-    { id: "mail", ok: "El mail del resumen diario está configurado", falta: "Faltan RESEND_API_KEY y RESUMEN_EMAIL en Vercel para recibir el resumen de la mañana." },
-    { id: "cron", ok: "El resumen y la copia semanal corren solos", falta: "Falta CRON_SECRET en Vercel. Sin eso no salen el resumen diario ni la copia semanal." },
+    { id: "cron", ok: "La copia de seguridad semanal está activada", falta: "Falta CRON_SECRET en Vercel. Sin eso no se guarda la copia de los domingos." },
 ];
 
 const SISTEMAS: { id: SistemaConfig; label: string; editables: () => MensajeEditable[]; precio: string }[] = [
@@ -170,7 +169,7 @@ export default function ConfiguracionPage() {
             <section className="rounded-2xl border border-border bg-card p-4 space-y-3">
                 <h2 className="text-sm font-bold text-foreground">Copia de seguridad</h2>
                 <p className="text-xs text-muted-foreground">
-                    Todos los datos en un archivo. Además se guarda una sola por semana en Supabase. Tiene datos de tus clientes: no lo compartas.
+                    Todos los datos en un archivo. Además, los domingos se guarda una sola en Supabase. Tiene datos de tus clientes: no lo compartas.
                 </p>
                 <a href="/api/copia" download className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-border text-sm font-bold text-foreground hover:border-primary/40">
                     <Download className="w-4 h-4" /> Descargar copia

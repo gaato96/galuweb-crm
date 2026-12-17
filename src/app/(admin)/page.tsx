@@ -2,8 +2,7 @@
 
 // Hoy — la pantalla de inicio: qué hay que hacer, en orden. Reemplaza al
 // Dashboard, que sumaba los ingresos de toda la historia como "del mes" y no
-// mostraba nada de prospección. La lista sale de lib/hoy.ts, igual que la campana
-// y el mail de la mañana.
+// mostraba nada de prospección. La lista sale de lib/hoy.ts, igual que la campana.
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";

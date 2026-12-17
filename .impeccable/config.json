@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "arial",
+        "createdAt": "2026-12-17T03:53:18.506Z",
+        "reason": "Claude: es el HTML de un mail; los clientes de correo no cargan fuentes web y Arial es la fuente segura"
+      }
+    ]
+  }
+}

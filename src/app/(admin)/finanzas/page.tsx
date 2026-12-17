@@ -250,7 +250,7 @@ export default function FinanzasPage() {
         );
     }
 
-    // Las cuentas viven en lib/finanzas.ts: el mismo número acá, en Hoy y en el resumen diario.
+    // Las cuentas viven en lib/finanzas.ts: el mismo número acá y en Hoy.
     const mesClave = claveMes(anioActual, mesActual);
     const {
         movimientos: finanzasMes, cobrado: ingresosCobradosMes, porCobrar: ingresosPendientesMes, gastos: totalGastosMes, balance: balanceMes,

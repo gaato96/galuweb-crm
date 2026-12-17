@@ -19,6 +19,5 @@ export async function GET() {
         modulos: !modulos.error,
         baseCerrada: publica,
         cron: !!process.env.CRON_SECRET,
-        mail: !!process.env.RESEND_API_KEY && !!process.env.RESUMEN_EMAIL,
     }, { headers: { "cache-control": "no-store" } });
 }

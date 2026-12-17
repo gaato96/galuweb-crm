@@ -5,7 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 //   · En el navegador, las consultas a tablas NO van a Supabase: se desvían a
 //     /api/db, que exige la sesión del CRM y usa la clave secreta del servidor.
 //     Así la base puede quedar cerrada para la clave pública.
-//   · En el servidor (rutas de API, cotización pública, resumen diario) habla
+//   · En el servidor (rutas de API, cotización pública, copia semanal) habla
 //     directo con la clave secreta.
 //
 // SUPABASE_SERVICE_ROLE_KEY no lleva NEXT_PUBLIC_: en el navegador no existe.

@@ -1,6 +1,6 @@
 // ============================================================
-// Qué hay que hacer hoy — la misma lista para la pantalla de inicio, la campana
-// y el mail de la mañana. Pura: recibe los datos ya leídos.
+// Qué hay que hacer hoy — la misma lista para la pantalla de inicio y la
+// campana. Pura: recibe los datos ya leídos.
 // ============================================================
 
 import type {
