@@ -25,6 +25,8 @@ const porElServidor: typeof fetch = async (entrada, opciones) => {
     const headers = new Headers(opciones?.headers);
     headers.delete("authorization");
     headers.delete("apikey");
+    const i = url.indexOf("?");
+    headers.set("x-consulta", i >= 0 ? url.slice(i) : "");
     const res = await fetch(`/api/db/${url.slice(PREFIJO_REST.length)}`, { ...opciones, headers, credentials: "same-origin" });
     // La sesión venció: a la pantalla de ingreso, en vez de un error suelto en cada lista.
     if (res.status === 401 && res.headers.get("x-crm-sesion") === "vencida") {

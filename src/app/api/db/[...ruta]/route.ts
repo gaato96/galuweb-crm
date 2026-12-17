@@ -15,6 +15,18 @@ const TABLAS = new Set([
 const IDA = ["accept", "content-type", "prefer", "range", "range-unit"];
 const VUELTA = ["content-type", "content-range", "preference-applied"];
 
+/**
+ * La consulta tal como la armó el navegador. No sirve leerla de la URL: en Vercel
+ * viene con el parámetro de la ruta agregado ("?ruta=clientes"), y Supabase lo
+ * toma como un filtro y rechaza todo. En local eso no pasa.
+ */
+function consulta(req: NextRequest): string {
+    const exacta = req.headers.get("x-consulta");
+    if (exacta !== null) return exacta;
+    const partes = req.nextUrl.search.slice(1).split("&").filter((x) => x && !/^(nxtP)?ruta=/.test(x));
+    return partes.length ? `?${partes.join("&")}` : "";
+}
+
 async function reenviar(req: NextRequest, { params }: { params: { ruta: string[] } }) {
     // El middleware ya lo mira; se repite acá porque detrás de esta ruta está toda la base.
     const secreto = process.env.CRM_PASSWORD;
@@ -39,7 +51,7 @@ async function reenviar(req: NextRequest, { params }: { params: { ruta: string[]
     }
 
     const conCuerpo = !["GET", "HEAD"].includes(req.method);
-    const res = await fetch(`${base}/rest/v1/${params.ruta[0]}${req.nextUrl.search}`, {
+    const res = await fetch(`${base}/rest/v1/${params.ruta[0]}${consulta(req)}`, {
         method: req.method,
         headers,
         body: conCuerpo ? await req.text() : undefined,
